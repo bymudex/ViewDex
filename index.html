@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViewDex</title>
+<meta name="claude:search" content="ViewDex previews an Android app from its source project. Drop a ZIP or folder and see the app icon on a phone home screen, open it, move between its screens and try switches, lists and fields. Shows manifest details, permissions, screens and theme colors. Arabic RTL and English, light and dark. Resembles an Android emulator or layout preview.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: three columns on desktop (screens + preview settings | phone stage | app details), one stacked column on phones.
+   Boldness lives in the phone itself; the surrounding tool stays quiet. */
+:root {
+  --bg: #0d1312; --panel: #131b1a; --panel2: #1a2422; --line: #26332f;
+  --fg: #e7efec; --muted: #8ea39c; --accent: #ff9f5a; --on-accent: #1b0f05;
+  --ok: #5bd6a0; --warn: #f2c14e; --bad: #ff7a7a;
+  --font-ui: 'Inter', 'Cairo', system-ui, sans-serif; --font-ar: 'Cairo', 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #f2f5f3; --panel: #ffffff; --panel2: #e8eeeb; --line: #d3ddd8;
+  --fg: #14201c; --muted: #596d66; --accent: #b84a05; --on-accent: #ffffff;
+  --ok: #17794f; --warn: #8a5f00; --bad: #b3261e;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px; line-height: 1.5;
+  padding-block: 0 24px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+:lang(ar) body, body:lang(ar), [lang="ar"] { font-family: var(--font-ar); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); font-size: 12.5px; direction: ltr; unicode-bidi: isolate; }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding-block: 16px; }
+.brand { display: flex; align-items: baseline; gap: 10px; margin-inline-end: auto; min-width: 0; }
+.brand h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; font-weight: 700; }
+.brand p { margin: 0; color: var(--muted); font-size: 13px; }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; min-height: 36px; display: inline-flex; align-items: center; gap: 8px; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.btn.small { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+
+.srcbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 16px; }
+.srcbar .label { color: var(--muted); font-size: 12px; }
+.srcbar .name { font-weight: 600; }
+.tag { font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+.tag.demo { color: var(--warn); border-color: var(--warn); }
+.status { flex-basis: 100%; margin: 0; font-size: 13px; }
+.status.err { color: var(--bad); } .status.ok { color: var(--ok); }
+
+.grid { display: grid; gap: 16px; grid-template-columns: minmax(230px, 290px) minmax(0, 1fr) minmax(260px, 340px); align-items: start; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+.card h2 { margin: 0 0 10px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+:lang(ar) .card h2 { letter-spacing: 0; text-transform: none; font-size: 13px; }
+
+.screens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.screens button { width: 100%; text-align: start; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 0; }
+.screens button:hover { background: var(--panel2); }
+.screens button[aria-current="true"] { background: var(--panel2); border-color: var(--accent); }
+.screens .sub { color: var(--muted); font-size: 12px; }
+.screens .badge { color: var(--accent); font-size: 11.5px; }
+
+.field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 5px; }
+.field input[type=number] { width: 76px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.field.row2 { flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; padding: 5px 10px; font-size: 13px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+.sw { appearance: none; width: 38px; height: 22px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); position: relative; cursor: pointer; flex: none; }
+.sw::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+.sw:checked { background: var(--accent); border-color: transparent; }
+.sw:checked::after { background: var(--on-accent); transform: translateX(16px); }
+[dir="rtl"] .sw:checked::after { transform: translateX(-16px); }
+
+.stage { position: sticky; top: 8px; height: calc(100dvh - 150px); min-height: 520px; display: flex; flex-direction: column; align-items: center; gap: 10px; min-width: 0; }
+.stage-box { flex: 1; width: 100%; min-height: 0; display: flex; align-items: flex-start; justify-content: center; }
+.phone-wrap { position: relative; }
+.phone { position: absolute; top: 0; left: 0; transform-origin: 0 0; background: #0a0d0c; border-radius: 46px; padding: 10px;
+  box-shadow: 0 0 0 1.5px #2b3532, 0 22px 60px rgba(0,0,0,.45), inset 0 0 0 1px #000; direction: ltr; }
+.phone::before, .phone::after { content: ""; position: absolute; width: 3px; border-radius: 2px; background: #2b3532; inset-inline-end: -3px; }
+.phone::before { top: 120px; height: 54px; } .phone::after { top: 190px; height: 28px; }
+.screen { position: relative; overflow: hidden; border-radius: 36px; background: #000; isolation: isolate; font-family: Roboto, 'Inter', 'Cairo', system-ui, sans-serif; }
+.pcontrols { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.pcontrols .dim { color: var(--muted); font-size: 12.5px; }
+
+/* ---- inside the phone ---- */
+.sbar { position: absolute; inset: 0 0 auto 0; height: 28px; z-index: 6; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font-size: 12px; font-weight: 600; color: var(--sb-fg, #fff); background: var(--sb-bg, transparent); direction: ltr; }
+.sbar .cam { position: absolute; left: 50%; top: 8px; width: 11px; height: 11px; margin-left: -5px; border-radius: 50%; background: #000; box-shadow: 0 0 0 1.5px rgba(255,255,255,.08); }
+.sbar .ic { display: flex; gap: 5px; align-items: center; }
+.gbar { position: absolute; inset: auto 0 0 0; height: 22px; z-index: 6; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.gbar i { width: 110px; height: 4px; border-radius: 3px; background: var(--gb, #fff); opacity: .7; }
+.home { position: absolute; inset: 0; padding: 40px 14px 22px; display: flex; flex-direction: column; color: #fff;
+  background: radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--h-tint, #00695c) 70%, #0a1412) 0%, transparent 60%), radial-gradient(90% 60% at 100% 100%, color-mix(in srgb, var(--h-tint, #00695c) 40%, #151a22) 0%, transparent 65%), #0c1216; }
+.clock { padding: 18px 10px 8px; direction: ltr; }
+.clock b { display: block; font-size: 54px; line-height: 1; font-weight: 300; letter-spacing: -.02em; }
+.clock span { font-size: 13px; opacity: .8; }
+.icons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 4px; margin-top: 26px; align-content: start; flex: 1; }
+.ico { background: none; border: 0; color: inherit; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 2px; font-size: 11.5px; min-width: 0; }
+.ico .tile { width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; overflow: hidden; }
+.ico .tile svg { width: 26px; height: 26px; fill: currentColor; }
+.ico span.n { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.ico.app .tile { box-shadow: 0 0 0 2px rgba(255,255,255,.55), 0 6px 18px rgba(0,0,0,.4); }
+.ico.app .tile img { width: 100%; height: 100%; object-fit: cover; }
+.ico.app .tile b { font-size: 26px; font-weight: 700; }
+.dock { display: flex; justify-content: space-around; padding: 10px; border-radius: 26px; background: rgba(255,255,255,.12); backdrop-filter: blur(8px); }
+.appwin { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--a-bg); color: var(--a-fg); padding-top: 28px; padding-bottom: 22px; font-size: 14px; }
+.appwin.opening { animation: open .28s cubic-bezier(.2,.8,.2,1); }
+@keyframes open { from { transform: scale(.25); opacity: 0; border-radius: 30px; } to { transform: none; opacity: 1; } }
+.appwin .nav-in { animation: slide .22s ease-out; }
+@keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.appwin[dir="rtl"] .nav-in { animation-name: slide-r; }
+@keyframes slide-r { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.abar { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding-inline: 4px 16px; background: var(--a-bar); color: var(--a-bar-fg); font-size: 20px; font-weight: 500; }
+.abar .back { width: 40px; height: 40px; border: 0; background: transparent; color: inherit; border-radius: 50%; display: grid; place-items: center; }
+.abar .back svg { width: 24px; height: 24px; fill: currentColor; }
+.appwin[dir="rtl"] .abar .back svg { transform: scaleX(-1); }
+.abar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline-start: 12px; }
+.abar .back + .t { padding-inline-start: 0; }
+.abody { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
+.abody::-webkit-scrollbar { display: none; }
+.aroot { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 100%; }
+.snack { position: absolute; inset-inline: 12px; bottom: 34px; z-index: 8; background: #322f35; color: #f4eff4; border-radius: 6px; padding: 12px 16px; font-size: 13.5px; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+.approx { position: absolute; inset-inline: 10px; top: 36px; z-index: 7; background: rgba(0,0,0,.72); color: #fff; border-radius: 10px; padding: 6px 10px; font-size: 11.5px; }
+
+/* Android view approximations (Material 3) */
+.v-text { color: inherit; }
+.v-btn { border: 0; border-radius: 20px; min-height: 40px; padding: 0 24px; background: var(--a-primary); color: var(--a-onprimary); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.v-btn.outl { background: transparent; color: var(--a-primary); box-shadow: inset 0 0 0 1px var(--a-outline); }
+.v-btn.txt { background: transparent; color: var(--a-primary); padding: 0 12px; }
+.v-btn.tonal { background: color-mix(in srgb, var(--a-primary) 18%, var(--a-bg)); color: var(--a-fg); }
+.v-btn:active { filter: brightness(.9); }
+.v-edit { border: 1px solid var(--a-outline); border-radius: 4px; background: transparent; color: var(--a-fg); padding: 14px 14px; min-height: 52px; font-size: 16px; width: 100%; }
+.v-edit:focus { outline: 2px solid var(--a-primary); outline-offset: -1px; border-color: transparent; }
+.v-edit::placeholder { color: var(--a-muted); }
+.v-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; }
+.v-sw { appearance: none; width: 52px; height: 32px; border-radius: 16px; border: 2px solid var(--a-outline); background: var(--a-surface2); position: relative; flex: none; margin: 0; }
+.v-sw::after { content: ""; position: absolute; top: 6px; inset-inline-start: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--a-outline); transition: all .15s; }
+.v-sw:checked { background: var(--a-primary); border-color: var(--a-primary); }
+.v-sw:checked::after { width: 24px; height: 24px; top: 2px; transform: translateX(20px); background: var(--a-onprimary); }
+.appwin[dir="rtl"] .v-sw:checked::after { transform: translateX(-20px); }
+.v-chk { accent-color: var(--a-primary); width: 20px; height: 20px; margin: 0; flex: none; }
+.v-range { accent-color: var(--a-primary); width: 100%; }
+.v-prog { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--a-primary) 24%, transparent); overflow: hidden; width: 100%; }
+.v-prog i { display: block; height: 100%; background: var(--a-primary); }
+.v-spin { width: 36px; height: 36px; border-radius: 50%; border: 4px solid color-mix(in srgb, var(--a-primary) 25%, transparent); border-top-color: var(--a-primary); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.v-select { appearance: none; width: 100%; border: 0; border-bottom: 1px solid var(--a-outline); background: transparent; padding: 10px 4px; color: var(--a-fg); font-size: 15px; }
+.v-select option { color: #000; }
+.v-img { background: linear-gradient(135deg, color-mix(in srgb, var(--a-primary) 30%, var(--a-bg)), color-mix(in srgb, var(--a-primary) 10%, var(--a-bg))); display: grid; place-items: center; color: color-mix(in srgb, var(--a-primary) 70%, var(--a-fg)); border-radius: 8px; min-height: 40px; min-width: 40px; }
+.v-img svg { width: 32px; height: 32px; fill: currentColor; opacity: .7; }
+.v-card { background: var(--a-surface); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.25); overflow: hidden; display: grid; }
+.v-fab { position: absolute; inset-inline-end: 16px; bottom: 16px; z-index: 3; width: 56px; height: 56px; border-radius: 16px; border: 0; background: color-mix(in srgb, var(--a-primary) 22%, var(--a-bg)); color: var(--a-primary); box-shadow: 0 3px 8px rgba(0,0,0,.3); font-size: 26px; display: grid; place-items: center; }
+.v-tb { display: flex; align-items: center; min-height: 56px; padding-inline: 16px; background: var(--a-bar); color: var(--a-bar-fg); font-size: 20px; font-weight: 500; }
+.v-bn { display: flex; justify-content: space-around; background: color-mix(in srgb, var(--a-primary) 8%, var(--a-surface)); padding: 10px 4px 12px; margin-top: auto; }
+.v-bn div { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; min-width: 0; }
+.v-bn div i { width: 56px; height: 28px; border-radius: 14px; display: block; }
+.v-bn div.on i { background: color-mix(in srgb, var(--a-primary) 24%, transparent); }
+.v-tabs { display: flex; border-bottom: 1px solid var(--a-outline); }
+.v-tabs div { flex: 1; text-align: center; padding: 14px 4px; font-size: 14px; font-weight: 500; color: var(--a-muted); }
+.v-tabs div.on { color: var(--a-primary); box-shadow: inset 0 -3px 0 var(--a-primary); }
+.v-li { display: flex; align-items: center; gap: 14px; padding: 10px 16px; min-height: 64px; }
+.v-li .av { width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--a-primary) 30%, var(--a-bg)); flex: none; }
+.v-li .l1, .v-li .l2 { height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--a-fg) 22%, transparent); }
+.v-li .l2 { height: 8px; width: 60%; margin-top: 7px; background: color-mix(in srgb, var(--a-fg) 12%, transparent); }
+.v-chip { border: 1px solid var(--a-outline); border-radius: 8px; padding: 6px 12px; font-size: 14px; display: inline-flex; }
+.v-unk { outline: 1px dashed var(--a-outline); outline-offset: -1px; }
+.v-note { font-size: 11px; color: var(--a-muted); border: 1px dashed var(--a-outline); border-radius: 6px; padding: 8px; }
+.sk { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--a-fg) 16%, transparent); }
+
+/* details */
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-family: var(--font-mono); font-size: 11.5px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; direction: ltr; }
+.chip.danger { border-color: var(--warn); color: var(--warn); }
+.sw-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.swatch { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; }
+.swatch i { height: 30px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.swatch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swatch code { color: var(--muted); font-family: var(--font-mono); font-size: 10.5px; direction: ltr; text-align: start; }
+.notes { margin: 0; padding-inline-start: 18px; color: var(--muted); }
+.notes li { margin-block: 3px; }
+.empty { color: var(--muted); margin: 0; }
+[hidden] { display: none !important; }
+.drop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 82%, transparent); font-size: 22px; font-weight: 600; border: 3px dashed var(--accent); }
+
+@media (max-width: 1100px) {
+  .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .stage { grid-column: 1 / -1; grid-row: 1; position: relative; top: 0; height: min(86dvh, 860px); }
+}
+@media (max-width: 700px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .stage { height: min(82dvh, 780px); min-height: 480px; }
+  .brand p { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .appwin.opening, .appwin .nav-in, .v-spin { animation: none; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><h1>ViewDex</h1><p data-i="tag"></p></div>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Language"><button type="button" id="lang-ar" aria-pressed="false">عربي</button><button type="button" id="lang-en" aria-pressed="false">EN</button></div>
+    <button type="button" class="btn" id="theme-btn"><span data-i="theme"></span></button>
+  </div>
+</header>
+
+<div class="srcbar">
+  <button type="button" class="btn primary" id="pick-zip" data-i="pick_zip"></button>
+  <button type="button" class="btn" id="pick-dir" data-i="pick_dir"></button>
+  <button type="button" class="btn" id="pick-demo" data-i="pick_demo"></button>
+  <span class="label" data-i="current"></span><span class="name" id="src-name"></span><span class="tag" id="src-tag"></span>
+  <span class="label" data-i="drop_any"></span>
+  <p class="status" id="status" role="status" hidden></p>
+  <input type="file" id="f-zip" accept=".zip,.apk,application/zip" hidden>
+  <input type="file" id="f-dir" webkitdirectory multiple hidden>
+</div>
+
+<main class="grid">
+  <div class="col" id="col-left">
+    <section class="card"><h2 data-i="screens"></h2><ul class="screens" id="screens"></ul></section>
+    <section class="card"><h2 data-i="preview"></h2>
+      <div class="field"><span data-i="dev_w"></span><input type="number" id="in-w" min="240" max="700" step="1"></div>
+      <div class="field"><span data-i="dev_h"></span><input type="number" id="in-h" min="400" max="1100" step="1"></div>
+      <div class="field row2"><button type="button" class="btn small" id="detect" data-i="detect"></button><button type="button" class="btn small" id="rotate" data-i="rotate"></button></div>
+      <p class="hint" id="detect-info"></p>
+      <label class="field"><span data-i="night"></span><input type="checkbox" class="sw" id="opt-night"></label>
+      <label class="field"><span data-i="rtl"></span><input type="checkbox" class="sw" id="opt-rtl"></label>
+      <label class="field" id="row-ar"><span data-i="use_ar"></span><input type="checkbox" class="sw" id="opt-ar"></label>
+    </section>
+  </div>
+  <section class="stage" aria-label="Phone preview">
+    <div class="stage-box" id="stage-box"><div class="phone-wrap" id="phone-wrap"><div class="phone" id="phone"><div class="screen" id="screen"></div></div></div></div>
+    <div class="pcontrols"><button type="button" class="btn small" id="b-back" data-i="back"></button><button type="button" class="btn small" id="b-home" data-i="home"></button><span class="dim" id="scale-info"></span></div>
+  </section>
+  <div class="col" id="col-right">
+    <section class="card"><h2 data-i="app_info"></h2><dl class="kv" id="d-info"></dl></section>
+    <section class="card"><h2 data-i="perms"></h2><div class="chips" id="d-perms"></div></section>
+    <section class="card"><h2 data-i="colors"></h2><div class="sw-list" id="d-colors"></div></section>
+    <section class="card"><h2 data-i="notes"></h2><ul class="notes" id="d-notes"></ul></section>
+  </div>
+</main>
+<div class="drop" id="drop" hidden><span data-i="drop_here"></span></div>
+<script>
+/* ===== ViewDex core: ZIP reader, Android project parser, demo project ===== */
+const VD = {};
+
+/* ---------- ZIP reader (no libraries) ---------- */
+VD.readZip = async function (buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('not-zip');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder('utf-8');
+  const entries = [];
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    entries.push({ name, method, csize, off });
+    p += 46 + nlen + elen + clen;
+  }
+  const files = new Map();
+  for (const e of entries) {
+    if (e.name.endsWith('/')) continue;
+    const lh = e.off, ln = dv.getUint16(lh + 26, true), le = dv.getUint16(lh + 28, true);
+    const start = lh + 30 + ln + le;
+    const raw = u8.subarray(start, start + e.csize);
+    files.set(e.name, { name: e.name, method: e.method, raw });
+  }
+  return files;
+};
+VD.unpack = async function (f) {
+  if (f.data) return f.data;
+  if (f.method === 0) return (f.data = f.raw);
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([f.raw]).stream().pipeThrough(ds);
+  return (f.data = new Uint8Array(await new Response(stream).arrayBuffer()));
+};
+
+/* Normalise to Map<path, {text()/bytes()}> */
+VD.fromZip = async function (file) {
+  const z = await VD.readZip(await file.arrayBuffer());
+  const out = new Map();
+  for (const [k, f] of z) out.set(k, { bytes: () => VD.unpack(f), size: f.raw.length });
+  return out;
+};
+VD.fromFileList = function (list) {
+  const out = new Map();
+  for (const f of list) {
+    const path = (f.webkitRelativePath || f.name);
+    out.set(path, { bytes: async () => new Uint8Array(await f.arrayBuffer()), size: f.size });
+  }
+  return out;
+};
+VD.fromText = function (obj) {
+  const enc = new TextEncoder(), out = new Map();
+  for (const k in obj) { const b = enc.encode(obj[k]); out.set(k, { bytes: async () => b, size: b.length }); }
+  return out;
+};
+
+/* ---------- helpers ---------- */
+const td = new TextDecoder('utf-8');
+VD.text = async (fs, path) => { const f = fs.get(path); return f ? td.decode(await f.bytes()) : null; };
+VD.find = (fs, re) => [...fs.keys()].filter(k => re.test(k));
+VD.xml = s => { const d = new DOMParser().parseFromString(s, 'application/xml'); return d.querySelector('parsererror') ? null : d; };
+const A = 'http://schemas.android.com/apk/res/android';
+const attr = (el, n) => el.getAttributeNS(A, n) ?? el.getAttribute('android:' + n);
+VD.attr = attr;
+
+/* Android colour -> CSS */
+VD.color = (v, res) => {
+  if (!v) return null;
+  v = v.trim();
+  if (v.startsWith('@color/')) return VD.color(res.colors[v.slice(7)], res);
+  if (v.startsWith('@android:color/')) return ({ white: '#fff', black: '#000', transparent: 'transparent' })[v.slice(15)] || null;
+  if (v.startsWith('?')) return null;
+  const m = v.match(/^#([0-9a-f]{3,8})$/i);
+  if (!m) return null;
+  const h = m[1];
+  if (h.length === 3) return '#' + h.split('').map(c => c + c).join('');
+  if (h.length === 8) return '#' + h.slice(2) + h.slice(0, 2);
+  return '#' + h;
+};
+VD.str = (v, res) => {
+  if (v == null) return '';
+  if (v.startsWith('@string/')) return res.strings[v.slice(8)] ?? v.slice(8);
+  return v.replace(/\\n/g, '\n').replace(/\\'/g, "'");
+};
+VD.dp = v => { if (!v) return null; const m = String(v).match(/^(-?[\d.]+)(dp|dip|sp|px)?$/); return m ? parseFloat(m[1]) : null; };
+
+/* ---------- resources ---------- */
+VD.parseValues = async function (fs, dir) {
+  const r = { strings: {}, colors: {}, styles: {}, arrays: {} };
+  for (const p of VD.find(fs, new RegExp('^(?:.*/)?res/' + dir + '/[^/]+\\.xml$'))) {
+    const d = VD.xml(await VD.text(fs, p)); if (!d) continue;
+    d.querySelectorAll('string').forEach(e => r.strings[e.getAttribute('name')] = e.textContent);
+    d.querySelectorAll('color').forEach(e => r.colors[e.getAttribute('name')] = e.textContent);
+    d.querySelectorAll('string-array').forEach(e => r.arrays[e.getAttribute('name')] = [...e.querySelectorAll('item')].map(i => i.textContent));
+    d.querySelectorAll('style').forEach(e => {
+      const items = {}; e.querySelectorAll('item').forEach(i => items[i.getAttribute('name').replace('android:', '')] = i.textContent);
+      r.styles[e.getAttribute('name')] = { parent: e.getAttribute('parent'), items };
+    });
+  }
+  return r;
+};
+VD.themeColors = (res, themeName) => {
+  const out = {};
+  let n = themeName ? themeName.replace('@style/', '') : null, guard = 0;
+  const chain = [];
+  while (n && res.styles[n] && guard++ < 8) { chain.unshift(res.styles[n]); n = res.styles[n].parent ? res.styles[n].parent.replace('@style/', '') : (n.includes('.') ? n.slice(0, n.lastIndexOf('.')) : null); }
+  chain.forEach(s => Object.assign(out, s.items));
+  return out;
+};
+
+/* ---------- layout -> model ---------- */
+VD.parseLayout = function (xmlText) {
+  const d = VD.xml(xmlText); if (!d) return null;
+  const conv = el => {
+    const n = { tag: el.tagName.split('.').pop(), a: {}, kids: [] };
+    for (const at of el.attributes) n.a[at.localName] = at.value;
+    n.kids = [...el.children].map(conv);
+    return n;
+  };
+  return conv(d.documentElement);
+};
+
+/* ---------- project ---------- */
+VD.parseProject = async function (fs0) {
+  // normalise: strip a single top-level folder if everything lives under it
+  const keys = [...fs0.keys()];
+  const firstSeg = new Set(keys.map(k => k.split('/')[0]));
+  let fs = fs0;
+  if (firstSeg.size === 1 && keys.every(k => k.includes('/'))) {
+    fs = new Map(); const pre = keys[0].split('/')[0] + '/';
+    for (const [k, v] of fs0) fs.set(k.slice(pre.length), v);
+  }
+  const warnings = [];
+  const manifests = VD.find(fs, /(^|\/)src\/main\/AndroidManifest\.xml$/).concat(VD.find(fs, /(^|\/)AndroidManifest\.xml$/));
+  if (!manifests.length) {
+    if (VD.find(fs, /\.apk$/i).length) throw new Error('apk');
+    throw new Error('no-manifest');
+  }
+  const mpath = manifests[0];
+  const base = mpath.replace(/AndroidManifest\.xml$/, '');
+  const mdoc = VD.xml(await VD.text(fs, mpath));
+  if (!mdoc) throw new Error('bad-manifest');
+  const root = mdoc.documentElement;
+  const pkg = root.getAttribute('package') || '';
+
+  // resources
+  const res = await VD.parseValues(fs, 'values');
+  const resNight = await VD.parseValues(fs, 'values-night');
+  const resAr = await VD.parseValues(fs, 'values-ar');
+
+  // gradle
+  let gradle = '';
+  for (const p of VD.find(fs, /(^|\/)build\.gradle(\.kts)?$/)) { const t = await VD.text(fs, p); if (/applicationId|namespace|versionName/.test(t)) { gradle = t; break; } }
+  const g = re => (gradle.match(re) || [])[1];
+  const appId = g(/applicationId\s*=?\s*["']([^"']+)["']/) || g(/namespace\s*=?\s*["']([^"']+)["']/) || pkg;
+
+  const appEl = root.querySelector('application');
+  const label = appEl ? VD.str(attr(appEl, 'label') || '', res) : '';
+  const themeName = appEl ? attr(appEl, 'theme') : null;
+  const supportsRtl = appEl ? attr(appEl, 'supportsRtl') === 'true' : false;
+  const theme = VD.themeColors(res, themeName);
+  const themeNight = VD.themeColors({ styles: { ...res.styles, ...resNight.styles } }, themeName);
+  const perms = [...root.querySelectorAll('uses-permission')].map(e => (attr(e, 'name') || '').replace('android.permission.', ''));
+
+  // source files
+  const srcFiles = VD.find(fs, /\.(java|kt)$/);
+  const srcText = {};
+  for (const p of srcFiles) srcText[p] = await VD.text(fs, p);
+  const compose = Object.values(srcText).some(t => /@Composable/.test(t)) && !VD.find(fs, /res\/layout\/[^/]+\.xml$/).length;
+
+  // activities
+  const activities = [];
+  const acts = [...root.querySelectorAll('activity, activity-alias')];
+  for (const a of acts) {
+    let name = attr(a, 'name') || '';
+    const short = name.split('.').pop();
+    const isMain = !!a.querySelector('action[*|name="android.intent.action.MAIN"], action') && [...a.querySelectorAll('category')].some(c => (attr(c, 'name') || '').endsWith('LAUNCHER'));
+    // find layout via setContentView
+    let layout = null, src = null;
+    for (const [p, t] of Object.entries(srcText)) {
+      if (new RegExp('\\b(class|object)\\s+' + short + '\\b').test(t)) {
+        src = p;
+        const m = t.match(/setContentView\(\s*R\.layout\.(\w+)/) || t.match(/ActivityMainBinding|Activity(\w+)Binding/);
+        if (m && m[1]) layout = m[1];
+        else {
+          const b = t.match(/(\w+)Binding\.inflate/); if (b) layout = b[1].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+        }
+        break;
+      }
+    }
+    if (!layout) {
+      const guess = short.replace(/Activity$/, '').replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+      for (const c of ['activity_' + guess, guess, 'activity_main']) if (fs.has(base + 'res/layout/' + c + '.xml') || VD.find(fs, new RegExp('res/layout/' + c + '\\.xml$')).length) { layout = c; break; }
+    }
+    let lay = null;
+    if (layout) {
+      const lp = VD.find(fs, new RegExp('res/layout/' + layout + '\\.xml$'))[0];
+      if (lp) lay = VD.parseLayout(await VD.text(fs, lp));
+    }
+    if (!lay && !compose) warnings.push({ k: 'nolayout', v: short });
+    activities.push({ name, short, label: VD.str(attr(a, 'label') || '', res) || label || short, isMain, layout, tree: lay, src });
+  }
+  if (!activities.length && srcFiles.length) {
+    for (const [p, t] of Object.entries(srcText)) {
+      const m = t.match(/class\s+(\w+)\s*(?::|extends)\s*(?:AppCompat|Component|Fragment)?\w*Activity/);
+      if (m) activities.push({ name: m[1], short: m[1], label: m[1], isMain: !activities.length, layout: null, tree: null, src: p });
+    }
+  }
+  if (activities.length && !activities.some(a => a.isMain)) activities[0].isMain = true;
+
+  // navigation: startActivity(Intent(..., X::class.java)) / X.class
+  for (const a of activities) {
+    a.targets = [];
+    const t = a.src ? srcText[a.src] : '';
+    for (const o of activities) if (o !== a && new RegExp('\\b' + o.short + '(::class\\.java|\\.class)').test(t)) a.targets.push(o.short);
+  }
+
+  // all layouts (for <include>, tools:listitem) and menus (bottom navigation)
+  const layouts = {};
+  for (const p of VD.find(fs, /res\/layout[^/]*\/[^/]+\.xml$/)) {
+    const nm = p.split('/').pop().replace('.xml', '');
+    if (!layouts[nm]) { const t = VD.parseLayout(await VD.text(fs, p)); if (t) layouts[nm] = t; }
+  }
+  const menus = {};
+  for (const p of VD.find(fs, /res\/menu\/[^/]+\.xml$/)) {
+    const d = VD.xml(await VD.text(fs, p)); if (!d) continue;
+    menus[p.split('/').pop().replace('.xml', '')] = [...d.querySelectorAll('item')].map(i => VD.str(attr(i, 'title') || '', res) || (attr(i, 'id') || '').replace('@+id/', ''));
+  }
+  // click map: R.id.x ... setOnClickListener { ... Target::class.java }
+  for (const a of activities) {
+    a.clicks = {};
+    const t = a.src ? srcText[a.src] : '';
+    const re = /R\.id\.(\w+)[\s\S]{0,260}?setOnClickListener[\s\S]{0,320}?\b(\w+)(?:::class\.java|\.class)\b/g; let m;
+    while ((m = re.exec(t))) if (activities.some(o => o.short === m[2])) a.clicks[m[1]] = m[2];
+  }
+
+  // icon
+  let icon = null;
+  const iconRef = appEl ? attr(appEl, 'icon') : null;
+  if (iconRef) {
+    const nm = iconRef.replace(/^@(mipmap|drawable)\//, '');
+    const cands = VD.find(fs, new RegExp('res/(mipmap|drawable)[^/]*/' + nm + '\\.(png|webp|jpg)$'));
+    cands.sort((x, y) => (fs.get(y).size - fs.get(x).size));
+    if (cands[0]) {
+      const bytes = await fs.get(cands[0]).bytes();
+      const ext = cands[0].split('.').pop();
+      icon = URL.createObjectURL(new Blob([bytes], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
+    }
+  }
+
+  const primary = VD.color(theme.colorPrimary, res) || VD.color(res.colors.purple_500 || res.colors.colorPrimary, res) || null;
+  return {
+    name: label || appId.split('.').pop(), pkg: appId, versionName: g(/versionName\s*=?\s*["']([^"']+)["']/) || '',
+    versionCode: g(/versionCode\s*=?\s*(\d+)/) || '', minSdk: g(/minSdk(?:Version)?\s*=?\s*(\d+)/) || '', targetSdk: g(/targetSdk(?:Version)?\s*=?\s*(\d+)/) || '',
+    perms, activities, layouts, menus, res, resNight, resAr, theme, themeNight, themeName, primary, icon, compose, supportsRtl, warnings,
+    files: fs.size, lang: srcFiles.some(p => p.endsWith('.kt')) ? 'Kotlin' : (srcFiles.length ? 'Java' : '')
+  };
+};
+
+/* ---------- demo project (in memory, parsed by the same code) ---------- */
+VD.demoFiles = function () {
+  return VD.fromText({
+    'TrailNotes/app/build.gradle': `android {\n namespace 'com.example.trailnotes'\n defaultConfig {\n  applicationId "com.example.trailnotes"\n  minSdk 24\n  targetSdk 34\n  versionCode 7\n  versionName "1.3.0"\n }\n}`,
+    'TrailNotes/app/src/main/AndroidManifest.xml': `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.trailnotes">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.TrailNotes" android:supportsRtl="true">
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+    <activity android:name=".SettingsActivity" android:label="@string/title_settings"/>
+    <activity android:name=".DetailActivity" android:label="@string/title_detail"/>
+  </application>
+</manifest>`,
+    'TrailNotes/app/src/main/res/values/strings.xml': `<resources>
+ <string name="app_name">Trail Notes</string><string name="title_settings">Settings</string><string name="title_detail">Trail detail</string>
+ <string name="hint_search">Search trails</string><string name="btn_settings">Settings</string><string name="btn_open">Open trail</string>
+</resources>`,
+    'TrailNotes/app/src/main/res/values/colors.xml': `<resources><color name="teal_700">#00695C</color><color name="teal_200">#80CBC4</color><color name="surface">#FAFDFB</color><color name="sand">#F3E9D2</color></resources>`,
+    'TrailNotes/app/src/main/res/values/themes.xml': `<resources><style name="Theme.TrailNotes" parent="Theme.Material3.DayNight"><item name="colorPrimary">@color/teal_700</item><item name="android:colorBackground">@color/surface</item></style></resources>`,
+    'TrailNotes/app/src/main/res/values-night/themes.xml': `<resources><style name="Theme.TrailNotes" parent="Theme.Material3.DayNight"><item name="colorPrimary">@color/teal_200</item><item name="android:colorBackground">#0F1512</item></style></resources>`,
+    'TrailNotes/app/src/main/java/com/example/trailnotes/MainActivity.kt': `class MainActivity : AppCompatActivity() {\n override fun onCreate(b: Bundle?) { super.onCreate(b); setContentView(R.layout.activity_main)\n  findViewById<Button>(R.id.btnSettings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }\n  findViewById<Button>(R.id.btnOpen).setOnClickListener { startActivity(Intent(this, DetailActivity::class.java)) } } }`,
+    'TrailNotes/app/src/main/java/com/example/trailnotes/SettingsActivity.kt': `class SettingsActivity : AppCompatActivity() { override fun onCreate(b: Bundle?) { super.onCreate(b); setContentView(R.layout.activity_settings) } }`,
+    'TrailNotes/app/src/main/java/com/example/trailnotes/DetailActivity.kt': `class DetailActivity : AppCompatActivity() { override fun onCreate(b: Bundle?) { super.onCreate(b); setContentView(R.layout.activity_detail) } }`,
+    'TrailNotes/app/src/main/res/layout/activity_main.xml': `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+ <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Trail Notes" android:textSize="28sp" android:textStyle="bold"/>
+ <EditText android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="@string/hint_search" android:layout_marginTop="12dp"/>
+ <androidx.recyclerview.widget.RecyclerView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+ <Button android:id="@+id/btnOpen" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/btn_open"/>
+ <Button android:id="@+id/btnSettings" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/btn_settings" style="@style/Widget.Material3.Button.OutlinedButton"/>
+</LinearLayout>`,
+    'TrailNotes/app/src/main/res/layout/activity_settings.xml': `<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+ <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Preferences" android:textSize="22sp" android:textStyle="bold"/>
+ <Switch android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Offline maps" android:checked="true" android:layout_marginTop="12dp"/>
+ <Switch android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Trail alerts"/>
+ <CheckBox android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Use metric units" android:checked="true"/>
+ <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Difficulty filter" android:layout_marginTop="12dp"/>
+ <Spinner android:layout_width="match_parent" android:layout_height="wrap_content"/>
+ <SeekBar android:layout_width="match_parent" android:layout_height="wrap_content"/>
+ <EditText android:layout_width="match_parent" android:layout_height="wrap_content" android:hint="Display name"/>
+</LinearLayout></ScrollView>`,
+    'TrailNotes/app/src/main/res/layout/activity_detail.xml': `<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="16dp">
+ <ImageView android:layout_width="match_parent" android:layout_height="160dp"/>
+ <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Ridge Loop" android:textSize="24sp" android:textStyle="bold" android:layout_marginTop="12dp"/>
+ <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="8.4 km, 3 h 10 min, moderate"/>
+ <ProgressBar android:layout_width="match_parent" android:layout_height="wrap_content" style="?android:attr/progressBarStyleHorizontal" android:progress="62" android:layout_marginTop="12dp"/>
+ <RadioButton android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Clockwise" android:checked="true"/>
+ <RadioButton android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Counter-clockwise"/>
+</LinearLayout>`
+  });
+};
+
+/* ===== ViewDex UI ===== */
+const $ = (s, r = document) => r.querySelector(s);
+const h = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const k in props) { const v = props[k]; if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v); }
+  for (const kd of kids.flat()) if (kd != null && kd !== false) e.append(kd.nodeType ? kd : document.createTextNode(kd));
+  return e;
+};
+const svg = (d, vb = '0 0 24 24') => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', vb); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); p.setAttribute('fill-rule', 'evenodd'); s.append(p); return s; };
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
+
+/* ---------- i18n ---------- */
+const T = {
+  ar: { tag: 'معاينة تطبيق أندرويد قبل الـ Build', theme: 'الثيم', pick_zip: 'ارفع ZIP', pick_dir: 'اختر فولدر', pick_demo: 'مشروع تجريبي', current: 'المشروع:', demo: 'تجريبي', drop_any: 'أو اسحب الملفات هنا', drop_here: 'سيب الملفات هنا',
+    screens: 'الشاشات', preview: 'إعدادات المعاينة', dev_w: 'العرض (dp)', dev_h: 'الارتفاع (dp)', detect: 'تعرّف على جهازي', rotate: 'تدوير', night: 'ثيم ليلي للتطبيق', rtl: 'اتجاه RTL للتطبيق', use_ar: 'موارد values-ar',
+    back: 'رجوع', home: 'الرئيسية', app_info: 'تفاصيل التطبيق', perms: 'الصلاحيات', colors: 'الألوان', notes: 'ملاحظات التحليل',
+    f_name: 'الاسم', f_pkg: 'الحزمة', f_ver: 'الإصدار', f_sdk: 'SDK', f_lang: 'اللغة', f_ui: 'الواجهة', f_files: 'الملفات', f_main: 'الشاشة الرئيسية', ui_xml: 'XML Views', ui_compose: 'Compose (تقريبي)', ui_unknown: 'غير معروف',
+    no_perms: 'مفيش صلاحيات معلنة.', no_proj: 'ارفع مشروعاً لعرض التفاصيل.', no_notes: 'مفيش ملاحظات.', home_of: 'الشاشة الرئيسية للتليفون', screens_empty: 'مفيش شاشات.',
+    launcher: 'تشغيل', opens: 'يفتح', approx_compose: 'Compose: عرض تقريبي من أسماء الشاشات فقط',
+    snack_nonav: 'زر بدون انتقال في الكود (معاينة فقط)', snack_click: 'onClick', loading: 'بقرا الملفات...', loaded: 'اتحمل المشروع', detected: 'الشاشة', using: 'مستخدم', mobile_dev: 'جهاز محمول', desktop_dev: 'كمبيوتر: مقاس تليفون افتراضي',
+    e_notzip: 'الملف ده مش ZIP صالح.', e_nomanifest: 'مفيش AndroidManifest.xml. ارفع المشروع المصدري (فولدر app أو المشروع كله).', e_apk: 'ده APK. المعاينة حالياً بتشتغل على ZIP المشروع المصدري بس.', e_badmanifest: 'ملف AndroidManifest.xml فيه خطأ في الصياغة.', e_generic: 'حصل خطأ أثناء القراءة.',
+    w_nolayout: 'مفيش layout للشاشة', w_unsup: 'Views غير مدعومة (اتعرضت كمربع منقّط)', w_apk_next: 'APK: مرحلة لاحقة', w_approx: 'العرض تقريبي من ملفات المشروع ومش تشغيل للكود.',
+    gen: ['الهاتف', 'الرسائل', 'الكاميرا', 'الخرائط', 'الموسيقى', 'الساعة', 'الملفات'], days: 'الأحد الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت'.split(' ') },
+  en: { tag: 'Preview an Android app before you build it', theme: 'Theme', pick_zip: 'Upload ZIP', pick_dir: 'Choose folder', pick_demo: 'Demo project', current: 'Project:', demo: 'demo', drop_any: 'or drop files anywhere', drop_here: 'Drop the files here',
+    screens: 'Screens', preview: 'Preview settings', dev_w: 'Width (dp)', dev_h: 'Height (dp)', detect: 'Detect my device', rotate: 'Rotate', night: 'App night theme', rtl: 'App RTL direction', use_ar: 'values-ar resources',
+    back: 'Back', home: 'Home', app_info: 'App details', perms: 'Permissions', colors: 'Colors', notes: 'Parse notes',
+    f_name: 'Name', f_pkg: 'Package', f_ver: 'Version', f_sdk: 'SDK', f_lang: 'Language', f_ui: 'UI', f_files: 'Files', f_main: 'Launcher screen', ui_xml: 'XML Views', ui_compose: 'Compose (approximate)', ui_unknown: 'Unknown',
+    no_perms: 'No permissions declared.', no_proj: 'Load a project to see details.', no_notes: 'No notes.', home_of: 'Phone home screen', screens_empty: 'No screens.',
+    launcher: 'launcher', opens: 'opens', approx_compose: 'Compose: approximate, drawn from screen names only',
+    snack_nonav: 'Button has no navigation in code (preview only)', snack_click: 'onClick', loading: 'Reading files...', loaded: 'Project loaded', detected: 'Screen', using: 'using', mobile_dev: 'mobile device', desktop_dev: 'desktop: default phone size',
+    e_notzip: 'This is not a valid ZIP file.', e_nomanifest: 'No AndroidManifest.xml found. Upload the source project (the app folder or the whole project).', e_apk: 'This is an APK. Preview currently works on the source project ZIP only.', e_badmanifest: 'AndroidManifest.xml is not well-formed XML.', e_generic: 'Something went wrong while reading.',
+    w_nolayout: 'No layout found for screen', w_unsup: 'Unsupported views (drawn as dashed boxes)', w_apk_next: 'APK: later phase', w_approx: 'Approximation from project files, not running code.',
+    gen: ['Phone', 'Messages', 'Camera', 'Maps', 'Music', 'Clock', 'Files'], days: 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ') }
+};
+const S = { lang: 'ar', theme: 'dark', proj: null, demo: false, W: 360, H: 760, night: false, rtl: false, useAr: false, stack: [], view: 'home', scale: 1, snack: null, detectInfo: '' };
+const t = k => (T[S.lang][k] ?? k);
+
+/* ---------- colour helpers ---------- */
+const rgb = c => { const m = /^#([0-9a-f]{6})$/i.exec(c || ''); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const lum = c => { const r = rgb(c); if (!r) return 0.5; const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(r[0]) + .7152 * f(r[1]) + .0722 * f(r[2]); };
+const onColor = c => lum(c) > 0.4 ? '#1c1b1f' : '#ffffff';
+const mixc = (a, b, p) => { const x = rgb(a), y = rgb(b); if (!x || !y) return a; return '#' + x.map((v, i) => Math.round(v * (1 - p) + y[i] * p).toString(16).padStart(2, '0')).join(''); };
+
+function appTheme(p) {
+  const night = S.night;
+  const R = { colors: { ...p.res.colors, ...(night ? p.resNight.colors : {}) }, strings: { ...p.res.strings, ...(S.useAr ? p.resAr.strings : {}) } };
+  const th = night ? { ...p.theme, ...p.themeNight } : p.theme;
+  const primary = VD.color(th.colorPrimary, R) || (night ? '#d0bcff' : '#6750a4');
+  const bg = VD.color(th.colorBackground, R) || VD.color(th.windowBackground, R) || (night ? '#141218' : '#fffbfe');
+  const fg = onColor(bg) === '#ffffff' ? '#e6e1e5' : '#1c1b1f';
+  const surface = mixc(bg, fg, .06), surface2 = mixc(bg, fg, .12);
+  const bar = VD.color(th.colorPrimaryContainer || '', R) && false ? null : surface;
+  return { R, vars: { '--a-bg': bg, '--a-fg': fg, '--a-primary': primary, '--a-onprimary': onColor(primary), '--a-surface': surface, '--a-surface2': surface2,
+    '--a-outline': mixc(bg, fg, .5), '--a-muted': mixc(bg, fg, .65), '--a-bar': bar, '--a-bar-fg': fg } };
+}
+
+/* ---------- layout renderer ---------- */
+const px = v => { const n = VD.dp(v); return n == null ? null : n + 'px'; };
+const GONE = 'gone';
+function boxVals(st, a, kind) {
+  const set = (prop, v) => { const p = px(v); if (p != null) st[prop] = p; };
+  const L = kind === 'margin' ? 'layout_margin' : 'padding';
+  set(kind, a[L]);
+  set(kind + 'Top', a[L + 'Top']); set(kind + 'Bottom', a[L + 'Bottom']);
+  const hz = a[L + 'Horizontal'] || a[L + 'Horizontal'], vt = a[L + 'Vertical'];
+  if (hz) { set(kind + 'Left', hz); set(kind + 'Right', hz); } if (vt) { set(kind + 'Top', vt); set(kind + 'Bottom', vt); }
+  set(kind + 'InlineStart', a[L + 'Start']); set(kind + 'InlineEnd', a[L + 'End']);
+  set(kind + 'Left', a[L + 'Left']); set(kind + 'Right', a[L + 'Right']);
+}
+const gravs = g => new Set((g || '').split('|').map(s => s.trim()));
+function placeIn(el, a, pOr) {
+  const st = el.style, w = a.layout_width, hh = a.layout_height, wt = parseFloat(a.layout_weight) || 0, lg = gravs(a.layout_gravity);
+  const dpw = px(w), dph = px(hh);
+  const main = (pOr === 'h') ? { size: w, dp: dpw } : { size: hh, dp: dph };
+  const cross = (pOr === 'h') ? { size: hh, dp: dph } : { size: w, dp: dpw };
+  const mProp = pOr === 'h' ? 'width' : 'height', cProp = pOr === 'h' ? 'height' : 'width';
+  if (pOr === 'frame') {
+    st.gridArea = '1 / 1';
+    st.justifySelf = w === 'match_parent' ? 'stretch' : 'start'; st.alignSelf = hh === 'match_parent' ? 'stretch' : 'start';
+    if (dpw) st.width = dpw; if (dph) st.height = dph;
+    if (lg.has('center') || lg.has('center_horizontal')) st.justifySelf = 'center';
+    if (lg.has('center') || lg.has('center_vertical')) st.alignSelf = 'center';
+    if (lg.has('end') || lg.has('right')) st.justifySelf = 'end'; if (lg.has('bottom')) st.alignSelf = 'end';
+    return;
+  }
+  if (wt > 0) { st.flex = wt + ' 1 0px'; st[pOr === 'h' ? 'minWidth' : 'minHeight'] = '0'; if (main.dp && main.size !== '0dp') st[mProp] = main.dp; }
+  else if (main.size === 'match_parent') { st.flex = '1 1 0px'; st[pOr === 'h' ? 'minWidth' : 'minHeight'] = '0'; }
+  else if (main.dp) { st[mProp] = main.dp; st.flexShrink = '0'; }
+  if (cross.size === 'match_parent') st.alignSelf = 'stretch';
+  else { st.alignSelf = 'flex-start'; if (cross.dp) st[cProp] = cross.dp; }
+  if (pOr === 'h') { if (lg.has('center_vertical') || lg.has('center')) st.alignSelf = 'center'; if (lg.has('bottom')) st.alignSelf = 'flex-end'; }
+  else { if (lg.has('center_horizontal') || lg.has('center')) st.alignSelf = 'center'; if (lg.has('end') || lg.has('right')) st.alignSelf = 'flex-end'; if (lg.has('start') || lg.has('left')) st.alignSelf = 'flex-start'; if (lg.has('fill_horizontal')) st.alignSelf = 'stretch'; }
+  if (a.layout_weight !== undefined && wt === 0) { /* explicit 0 weight */ }
+}
+function relHints(el, a) {
+  const st = el.style, on = k => a[k] === 'true' || a[k] === 'parent';
+  const bottom = on('layout_alignParentBottom') || a.layout_constraintBottom_toBottomOf === 'parent';
+  const top = on('layout_alignParentTop') || a.layout_constraintTop_toTopOf === 'parent';
+  const end = on('layout_alignParentEnd') || on('layout_alignParentRight') || a.layout_constraintEnd_toEndOf === 'parent' || a.layout_constraintRight_toRightOf === 'parent';
+  const start = on('layout_alignParentStart') || on('layout_alignParentLeft') || a.layout_constraintStart_toStartOf === 'parent' || a.layout_constraintLeft_toLeftOf === 'parent';
+  if (on('layout_centerInParent')) { st.margin = 'auto'; st.alignSelf = 'center'; return; }
+  if (bottom && !top) st.marginTop = 'auto'; else if (bottom && top) { st.marginTop = 'auto'; st.marginBottom = 'auto'; }
+  if (on('layout_centerHorizontal') || (start && end)) st.alignSelf = 'center'; else if (end) st.alignSelf = 'flex-end';
+}
+function textStyle(el, a, R) {
+  const st = el.style, sz = VD.dp(a.textSize); if (sz) st.fontSize = sz + 'px';
+  const ts = (a.textStyle || '').split('|'); if (ts.includes('bold')) st.fontWeight = '700'; if (ts.includes('italic')) st.fontStyle = 'italic';
+  const c = VD.color(a.textColor, R); if (c) st.color = c;
+  const g = gravs(a.gravity);
+  if (g.has('center') || g.has('center_horizontal')) st.textAlign = 'center'; else if (g.has('end') || g.has('right')) st.textAlign = 'end';
+  if (g.has('center') || g.has('center_vertical')) { st.display = 'flex'; st.flexDirection = 'column'; st.justifyContent = 'center'; if (g.has('center')) st.alignItems = 'center'; }
+  if (a.textAllCaps === 'true') st.textTransform = 'uppercase';
+}
+const idOf = a => (a.id || '').replace('@+id/', '').replace('@id/', '');
+
+const ICON_IMG = 'M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3 3.5-4.5 4.5 6H5z';
+const CONTAINERS = { linearlayout: 'linear', radiogroup: 'linear', tablerow: 'linear', chipgroup: 'chips', framelayout: 'frame', coordinatorlayout: 'frame', swiperefreshlayout: 'frame', drawerlayout: 'frame', constraintlayout: 'rel', relativelayout: 'rel', motionlayout: 'rel', tablelayout: 'linear', appbarlayout: 'linear', collapsingtoolbarlayout: 'frame', scrollview: 'scroll', nestedscrollview: 'scroll', horizontalscrollview: 'hscroll', merge: 'linear', gridlayout: 'linear', cardview: 'card', materialcardview: 'card' };
+
+function renderNode(n, pOr, ctx, depth = 0) {
+  const a = n.a, tag = n.tag.toLowerCase(), R = ctx.R;
+  if (a.visibility === GONE || depth > 40) return null;
+  if (tag === 'include' || ((tag === 'fragment' || tag === 'fragmentcontainerview') && a.layout)) {
+    const nm = (a.layout || '').replace('@layout/', ''); const tr = ctx.p.layouts[nm];
+    if (tr) return renderNode(tr, pOr, ctx, depth + 1);
+    return h('div', { class: 'v-note' }, tag === 'include' ? 'include: ' + nm : 'fragment');
+  }
+  const kind = CONTAINERS[tag]; let el, childOr = 'v', isContainer = false;
+  const mkClick = el => { const id = idOf(a); el.style.cursor = 'pointer'; el.addEventListener('click', e => { e.stopPropagation(); onAppClick(ctx.act, id, a); }); };
+  const clickable = a.clickable === 'true' || !!a.onClick;
+  if (kind) {
+    isContainer = true; el = h('div', { 'data-t': n.tag });
+    const st = el.style;
+    if (kind === 'linear' || kind === 'chips') {
+      const horiz = tag === 'tablerow' || kind === 'chips' || (a.orientation || 'horizontal') === 'horizontal';
+      st.display = 'flex'; st.flexDirection = horiz ? 'row' : 'column'; childOr = horiz ? 'h' : 'v'; if (kind === 'chips') { st.flexWrap = 'wrap'; st.gap = '8px'; }
+      const g = gravs(a.gravity), mainP = horiz ? 'justifyContent' : 'alignItems', crossP = horiz ? 'alignItems' : 'justifyContent';
+      // horizontal: main=x cross=y ; vertical: main=y (justify) cross=x (align)
+      const jx = g.has('center') || g.has('center_horizontal') ? 'center' : (g.has('end') || g.has('right')) ? 'flex-end' : null;
+      const jy = g.has('center') || g.has('center_vertical') ? 'center' : g.has('bottom') ? 'flex-end' : null;
+      if (horiz) { if (jx) st.justifyContent = jx; if (jy) st.alignItems = jy; } else { if (jy) st.justifyContent = jy; if (jx) st.alignItems = jx; }
+    } else if (kind === 'frame' || kind === 'card') {
+      st.display = 'grid'; st.gridTemplateColumns = 'minmax(0,1fr)'; childOr = 'frame'; if (kind === 'card') el.className = 'v-card';
+    } else if (kind === 'rel') { st.display = 'flex'; st.flexDirection = 'column'; childOr = 'v'; }
+    else if (kind === 'scroll') { st.overflowY = 'auto'; st.display = 'flex'; st.flexDirection = 'column'; childOr = 'scroll'; }
+    else if (kind === 'hscroll') { st.overflowX = 'auto'; st.display = 'flex'; childOr = 'h'; }
+    const kids = n.kids.map(k => renderNode(k, childOr === 'scroll' ? 'v' : childOr, ctx, depth + 1));
+    kids.forEach((k, i) => { if (!k) return; if (childOr === 'scroll') { k.style.flex = '0 0 auto'; k.style.minHeight = '100%'; } if (kind === 'rel') relHints(k, n.kids[i].a); el.append(k); });
+  } else {
+    switch (tag) {
+      case 'textview': case 'checkedtextview': case 'autocompletetextview': case 'materialtextview': case 'appcompattextview':
+        el = h('div', { class: 'v-text' }, VD.str(a.text || a.hint || '', R)); textStyle(el, a, R); break;
+      case 'button': case 'materialbutton': case 'appcompatbutton': case 'imagebutton': case 'extendedfloatingactionbutton': {
+        const sty = (a.style || '') + tag; const cls = /outlined/i.test(sty) ? 'outl' : /textbutton|borderless/i.test(sty) ? 'txt' : /tonal/i.test(sty) ? 'tonal' : '';
+        if (tag === 'imagebutton') { el = h('div', { class: 'v-img', style: 'width:48px;height:48px;border-radius:50%' }, svg(ICON_IMG)); }
+        else { el = h('button', { type: 'button', class: 'v-btn ' + cls }, VD.str(a.text || '', R)); textStyle(el, a, R); if (!a.textColor) el.style.removeProperty('color'); }
+        mkClick(el); break; }
+      case 'edittext': case 'textinputedittext': case 'appcompatedittext': case 'materialautocompletetextview': case 'searchview': {
+        el = h('input', { class: 'v-edit', type: /password/i.test(a.inputType || '') ? 'password' : /number/i.test(a.inputType || '') ? 'number' : 'text', placeholder: VD.str(a.hint || (tag === 'searchview' ? 'Search' : ''), R), value: VD.str(a.text || '', R) }); textStyle(el, a, R); break; }
+      case 'textinputlayout': {
+        const hint = VD.str(a.hint || '', R); const kid = n.kids[0];
+        el = h('div'); const c = kid ? renderNode({ ...kid, a: { ...kid.a, hint: kid.a.hint || a.hint } }, 'v', ctx, depth + 1) : null; if (c) { c.style.alignSelf = 'stretch'; el.append(c); }
+        el.style.display = 'flex'; el.style.flexDirection = 'column'; isContainer = true; if (!hint && !c) el.append(h('input', { class: 'v-edit' })); break; }
+      case 'switch': case 'switchcompat': case 'switchmaterial': case 'materialswitch': case 'togglebutton': case 'checkbox': case 'materialcheckbox': case 'appcompatcheckbox': case 'radiobutton': case 'materialradiobutton': case 'appcompatradiobutton': {
+        const isSw = /switch|toggle/.test(tag), isRadio = /radio/.test(tag);
+        const inp = h('input', { type: isRadio ? 'radio' : 'checkbox', class: isSw ? 'v-sw' : 'v-chk', checked: a.checked === 'true', name: isRadio ? 'r' + (ctx.rg || 0) : null });
+        const lbl = h('span', { class: 'v-text', style: 'flex:1;min-width:0' }, VD.str(a.text || '', R)); textStyle(lbl, a, R);
+        el = h('label', { class: 'v-row' }, isSw ? [lbl, inp] : [inp, lbl]); break; }
+      case 'seekbar': case 'slider': case 'appcompatseekbar': el = h('input', { type: 'range', class: 'v-range', value: a.progress || '40', min: '0', max: a.max || a.valueTo || '100' }); break;
+      case 'progressbar': case 'contentloadingprogressbar': case 'linearprogressindicator': case 'circularprogressindicator': {
+        const horiz = /horizontal/i.test(a.style || '') || tag === 'linearprogressindicator' || a.indeterminate === 'false';
+        if (horiz) { const m = parseFloat(a.max || 100) || 100, pr = parseFloat(a.progress || 0); el = h('div', { class: 'v-prog' }, h('i', { style: 'width:' + Math.min(100, pr / m * 100) + '%' })); } else el = h('div', { class: 'v-spin' }); break; }
+      case 'spinner': case 'appcompatspinner': {
+        let opts = ['Option 1', 'Option 2', 'Option 3']; const ent = (a.entries || '').replace('@array/', ''); if (R.arrays && R.arrays[ent]) opts = R.arrays[ent]; else if (ctx.p.res.arrays[ent]) opts = ctx.p.res.arrays[ent];
+        el = h('select', { class: 'v-select' }, opts.map(o => h('option', {}, o))); break; }
+      case 'imageview': case 'appcompatimageview': case 'shapeableimageview': case 'videoview': case 'webview': case 'surfaceview': case 'textureview': case 'mapview':
+        el = h('div', { class: 'v-img' }, svg(tag === 'webview' ? 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 17.9A8 8 0 0 1 4.1 11H8v1a3 3 0 0 0 3 3zM18 17.4A3 3 0 0 0 15 16h-1v-3a1 1 0 0 0-1-1H8v-2h2a1 1 0 0 0 1-1V7h2a2 2 0 0 0 2-2v-.4A8 8 0 0 1 18 17.4z' : ICON_IMG)); if (a.scaleType === 'centerCrop' || a.src || a.srcCompat) { } break;
+      case 'floatingactionbutton': case 'floatingactionbutton2': el = h('button', { type: 'button', class: 'v-fab' }, '+'); mkClick(el); ctx.overlay.push(el); return null;
+      case 'toolbar': case 'materialtoolbar': case 'actionbar': ctx.hasBar = true; el = h('div', { class: 'v-tb' }, VD.str(a.title || ctx.act.label, R)); break;
+      case 'bottomnavigationview': case 'navigationbarview': {
+        const items = (ctx.p.menus[(a.menu || '').replace('@menu/', '')] || ['Home', 'Search', 'Profile']).slice(0, 5);
+        el = h('div', { class: 'v-bn' }, items.map((x, i) => h('div', { class: i === 0 ? 'on' : '' }, h('i'), h('span', {}, x)))); break; }
+      case 'tablayout': el = h('div', { class: 'v-tabs' }, ['Tab 1', 'Tab 2', 'Tab 3'].map((x, i) => h('div', { class: i === 0 ? 'on' : '' }, x))); break;
+      case 'recyclerview': case 'listview': case 'gridview': case 'androidx.recyclerview.widget.recyclerview': {
+        const li = ctx.p.layouts[(a.listitem || '').replace('@layout/', '')];
+        el = h('div', { style: 'display:flex;flex-direction:column;overflow-y:auto' });
+        for (let i = 0; i < 6; i++) el.append(li ? (renderNode(li, 'v', ctx, depth + 1) || h('div')) : h('div', { class: 'v-li' }, h('div', { class: 'av' }), h('div', { style: 'flex:1' }, h('div', { class: 'l1', style: 'width:' + (60 + (i * 13) % 30) + '%' }), h('div', { class: 'l2' }))));
+        isContainer = true; break; }
+      case 'chip': case 'materialchip': el = h('span', { class: 'v-chip' }, VD.str(a.text || '', R)); break;
+      case 'view': case 'space': { const hp = VD.dp(a.layout_height), bg = VD.color(a.background, R); el = h('div', { style: bg ? 'background:' + bg : (hp && hp <= 2 ? 'background:var(--a-outline)' : '') }); break; }
+      case 'viewpager': case 'viewpager2': case 'fragment': case 'fragmentcontainerview': case 'navhostfragment':
+        el = h('div', { class: 'v-note', style: 'min-height:80px;display:grid;place-items:center' }, n.tag); break;
+      default: el = h('div', { class: 'v-unk', title: n.tag }, n.kids.length ? n.kids.map(k => renderNode(k, 'v', ctx, depth + 1)) : h('span', { class: 'v-note' }, n.tag)); ctx.unsupported.add(n.tag); isContainer = true; el.style.display = 'flex'; el.style.flexDirection = 'column';
+    }
+  }
+  if (tag === 'radiogroup') ctx.rg = (ctx.rg || 0) + 1;
+  // common attrs
+  const st = el.style;
+  if (!(a.layout_width === undefined && a.layout_height === undefined && !pOr)) placeIn(el, a, pOr);
+  boxVals(st, a, 'margin'); boxVals(st, a, 'padding');
+  const bg = VD.color(a.background, R) || VD.color(a.backgroundTint, R); if (bg && tag !== 'button') st.background = bg;
+  if (a.alpha) st.opacity = a.alpha; if (a.visibility === 'invisible') st.visibility = 'hidden';
+  if (a.minHeight) st.minHeight = px(a.minHeight); if (a.minWidth) st.minWidth = px(a.minWidth);
+  if (isContainer && (a.clickable === 'true' || a.onClick)) mkClick(el);
+  else if (clickable && !isContainer && !el.style.cursor) mkClick(el);
+  if (idOf(a) && ctx.act.clicks && ctx.act.clicks[idOf(a)] && !el.style.cursor) mkClick(el);
+  if (tag === 'view' && VD.dp(a.layout_height) <= 2) st.flex = '0 0 auto';
+  return el;
+}
+
+/* ---------- navigation ---------- */
+function curAct() { return S.proj.activities.find(x => x.short === S.stack[S.stack.length - 1]); }
+function openApp(short, origin) { S.stack = [short || (S.proj.activities.find(a => a.isMain) || S.proj.activities[0]).short]; S.view = 'app'; S.opening = origin || null; S.snack = null; renderScreen(); renderScreens(); }
+function goHome() { S.view = 'home'; S.stack = []; S.snack = null; renderScreen(); renderScreens(); }
+function goBack() { if (S.view === 'home') return; if (S.stack.length > 1) { S.stack.pop(); S.navAnim = false; renderScreen(); renderScreens(); } else goHome(); }
+function onAppClick(act, id, a) {
+  const target = act.clicks && act.clicks[id];
+  if (target) { S.stack.push(target); S.navAnim = true; renderScreen(); renderScreens(); return; }
+  showSnack(a.onClick ? t('snack_click') + ' → ' + a.onClick + '()' : t('snack_nonav'));
+}
+let snackTimer; function showSnack(msg) { S.snack = msg; const old = $('.snack'); if (old) old.remove(); const el = h('div', { class: 'snack', role: 'status' }, msg); $('#screen').append(el); clearTimeout(snackTimer); snackTimer = setTimeout(() => { el.remove(); S.snack = null; }, 2600); }
+
+/* ---------- phone screen ---------- */
+const GENERIC = [
+  ['M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11 11 0 0 0 3.5.6 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.2.2 2.4.6 3.5a1 1 0 0 1-.25 1z', '#2e7d5b'],
+  ['M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H8l-4 4V5a1 1 0 0 1 1-1z', '#3b6ea5'],
+  ['M9 4l-1.8 2H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-3.2L15 4zm3 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8z', '#5b5b66'],
+  ['M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z', '#b5533c'],
+  ['M9 3v11.5A3.5 3.5 0 1 0 11 18V7h6V3z', '#8a4f9e'],
+  ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.4l4 2.4-.8 1.3L11 13V7z', '#a07a1c'],
+  ['M3 5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', '#3d7f8c']
+];
+function statusBar() {
+  const d = new Date(), tm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return h('div', { class: 'sbar' }, h('span', {}, tm), h('i', { class: 'cam' }),
+    h('span', { class: 'ic' }, svgSized('M2 22h20V2z', 12), svgSized('M12 4C7.4 4 3.3 5.9.4 9l1.4 1.4a14 14 0 0 1 20.4 0L23.6 9C20.7 5.9 16.6 4 12 4zm0 6.2a8 8 0 0 0-5.6 2.4L12 18l5.6-5.4A8 8 0 0 0 12 10.2z', 13), svgSized('M17 4h-3V2h-4v2H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1z', 11)));
+}
+function svgSized(d, s) { const e = svg(d); e.setAttribute('width', s); e.setAttribute('height', s); e.setAttribute('fill', 'currentColor'); return e; }
+function appIconEl(p) {
+  const p2 = p.primary || '#3f7f73'; const tile = h('div', { class: 'tile', style: 'background:' + (p.icon ? '#fff' : p2) + ';color:' + onColor(p2) });
+  if (p.icon) tile.append(h('img', { src: p.icon, alt: '' })); else tile.append(h('b', {}, (p.name || '?').trim().charAt(0).toUpperCase()));
+  return tile;
+}
+function renderHome() {
+  const p = S.proj, d = new Date(), tm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const home = h('div', { class: 'home', style: '--h-tint:' + (p && p.primary ? p.primary : '#00695c') });
+  home.append(h('div', { class: 'clock' }, h('b', {}, tm), h('span', {}, t('days')[d.getDay()] + ' · ' + d.toLocaleDateString(S.lang === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'long' }))));
+  const icons = h('div', { class: 'icons' });
+  if (p) { const b = h('button', { type: 'button', class: 'ico app', 'aria-label': p.name, onclick: e => openApp(null, e.currentTarget) }, appIconEl(p), h('span', { class: 'n' }, p.name)); icons.append(b); }
+  const gen = t('gen');
+  GENERIC.slice(0, 7).forEach((g, i) => { if (icons.children.length >= 8) return; icons.append(h('div', { class: 'ico' }, h('div', { class: 'tile', style: 'background:' + g[1] + ';color:#fff' }, svg(g[0])), h('span', { class: 'n' }, gen[i]))); });
+  home.append(icons);
+  const dock = h('div', { class: 'dock' }); [0, 1, 2, 5].forEach(i => dock.append(h('div', { class: 'tile', style: 'width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:' + GENERIC[i][1] + ';color:#fff' }, (() => { const s = svg(GENERIC[i][0]); s.setAttribute('width', 24); s.setAttribute('height', 24); s.setAttribute('fill', 'currentColor'); return s; })())));
+  home.append(dock); return home;
+}
+function renderAppWin() {
+  const p = S.proj, act = curAct(); const th = appTheme(p);
+  const rtl = S.rtl; const win = h('div', { class: 'appwin' + (S.opening ? ' opening' : ''), dir: rtl ? 'rtl' : 'ltr', lang: rtl ? 'ar' : 'en' });
+  for (const k in th.vars) win.style.setProperty(k, th.vars[k]);
+  win.style.setProperty('--sb-fg', th.vars['--a-fg']);
+  if (S.opening) { const r = S.opening.getBoundingClientRect(), sr = $('#screen').getBoundingClientRect(); const sc = S.scale || 1; win.style.transformOrigin = ((r.left + r.width / 2 - sr.left) / sc) + 'px ' + ((r.top + r.height / 2 - sr.top) / sc) + 'px'; S.opening = null; }
+  const ctx = { p, act, R: { ...th.R, arrays: p.res.arrays }, overlay: [], unsupported: new Set(), hasBar: false };
+  const body = h('div', { class: 'abody' });
+  const root = h('div', { class: 'aroot' + (S.navAnim ? ' nav-in' : '') });
+  S.navAnim = false;
+  if (act.tree) {
+    const r = renderNode(act.tree, 'v', ctx); if (r) { r.style.flex = '1 0 auto'; r.style.alignSelf = 'stretch'; r.style.width = 'auto'; r.style.height = 'auto'; r.style.minHeight = '100%'; root.append(r); }
+  } else if (p.compose || !act.tree) {
+    root.append(h('div', { style: 'padding:16px;display:flex;flex-direction:column;gap:12px' }, h('div', { class: 'sk', style: 'width:50%;height:22px' }), h('div', { class: 'sk', style: 'width:90%' }), h('div', { class: 'sk', style: 'width:75%' }), h('div', { class: 'sk', style: 'width:100%;height:120px;border-radius:12px' }), h('div', { class: 'sk', style: 'width:60%' }), h('div', { class: 'sk', style: 'width:85%' })));
+    body.append(h('div', { class: 'approx' }, p.compose ? t('approx_compose') : t('w_nolayout') + ': ' + act.short));
+  }
+  body.append(root, ctx.overlay);
+  const isRoot = S.stack.length === 1;
+  const bar = ctx.hasBar ? null : h('div', { class: 'abar' }, isRoot ? null : h('button', { type: 'button', class: 'back', 'aria-label': t('back'), onclick: goBack }, svg('M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z')), h('div', { class: 't' }, act.label));
+  win.append(bar, body);
+  S.lastUnsupported = ctx.unsupported;
+  return win;
+}
+function renderScreen() {
+  const sc = $('#screen'); sc.replaceChildren();
+  sc.style.width = S.W + 'px'; sc.style.height = S.H + 'px';
+  const p = S.proj; if (!p) return;
+  sc.dir = 'ltr';
+  let sbFg = '#fff', gb = '#fff';
+  if (S.view === 'home') sc.append(renderHome());
+  else { const w = renderAppWin(); sc.append(w); sbFg = w.style.getPropertyValue('--a-fg') || '#fff'; gb = sbFg; sc.style.setProperty('--sb-bg', 'transparent'); }
+  const sb = statusBar(); sb.style.setProperty('--sb-fg', sbFg); if (S.view === 'app') sb.style.background = $('.abar') ? getComputedStyle($('.abar')).backgroundColor : 'transparent';
+  sc.append(sb, h('div', { class: 'gbar', style: '--gb:' + gb }, h('i')));
+  if (S.snack) sc.append(h('div', { class: 'snack' }, S.snack));
+  renderDetails(); fit();
+}
+function fit() {
+  const box = $('#stage-box'), wrap = $('#phone-wrap'), ph = $('#phone');
+  const fw = S.W + 20, fh = S.H + 20, bw = box.clientWidth - 4, bh = box.clientHeight - 4;
+  const s = Math.max(.25, Math.min(1, bw / fw, bh / fh)); S.scale = s;
+  wrap.style.width = fw * s + 'px'; wrap.style.height = fh * s + 'px'; ph.style.transform = 'scale(' + s + ')';
+  ph.style.width = fw + 'px'; ph.style.height = fh + 'px';
+  $('#scale-info').dir = 'ltr'; $('#scale-info').textContent = S.W + '×' + S.H + ' dp · ' + Math.round(s * 100) + '%';
+}
+
+/* ---------- side panels ---------- */
+function renderScreens() {
+  const ul = $('#screens'); ul.replaceChildren();
+  const p = S.proj;
+  ul.append(h('li', {}, h('button', { type: 'button', 'aria-current': S.view === 'home', onclick: goHome }, h('span', {}, t('home_of')))));
+  if (!p) return;
+  if (!p.activities.length) ul.append(h('li', { class: 'empty' }, t('screens_empty')));
+  for (const a of p.activities) ul.append(h('li', {}, h('button', { type: 'button', 'aria-current': S.view === 'app' && S.stack[S.stack.length - 1] === a.short, onclick: () => { S.stack = [a.short]; S.view = 'app'; S.opening = null; S.navAnim = false; renderScreen(); renderScreens(); } },
+    h('span', {}, a.label), h('span', { class: 'sub mono' }, a.short + (a.layout ? ' · ' + a.layout : '')), a.isMain ? h('span', { class: 'badge' }, t('launcher')) : null, a.targets.length ? h('span', { class: 'sub' }, t('opens') + ': ' + a.targets.join(', ')) : null)));
+}
+const DANGER = new Set('CAMERA RECORD_AUDIO ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION READ_CONTACTS WRITE_CONTACTS READ_SMS SEND_SMS RECEIVE_SMS READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE READ_CALL_LOG CALL_PHONE READ_PHONE_STATE BODY_SENSORS POST_NOTIFICATIONS READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_AUDIO READ_CALENDAR WRITE_CALENDAR'.split(' '));
+function renderDetails() {
+  const p = S.proj, info = $('#d-info'), perms = $('#d-perms'), cols = $('#d-colors'), notes = $('#d-notes');
+  [info, perms, cols, notes].forEach(e => e.replaceChildren());
+  if (!p) { info.append(h('p', { class: 'empty' }, t('no_proj'))); return; }
+  const main = p.activities.find(a => a.isMain);
+  const rows = [[t('f_name'), p.name], [t('f_pkg'), h('span', { class: 'mono' }, p.pkg)], [t('f_ver'), h('span', { class: 'mono' }, (p.versionName || '—') + (p.versionCode ? ' (' + p.versionCode + ')' : ''))],
+    [t('f_sdk'), h('span', { class: 'mono' }, 'min ' + (p.minSdk || '—') + ' · target ' + (p.targetSdk || '—'))], [t('f_lang'), p.lang || '—'], [t('f_ui'), p.compose ? t('ui_compose') : (p.layouts && Object.keys(p.layouts).length ? t('ui_xml') : t('ui_unknown'))],
+    [t('f_main'), main ? main.short : '—'], [t('f_files'), String(p.files)]];
+  rows.forEach(([k, v]) => info.append(h('dt', {}, k), h('dd', {}, v)));
+  if (!p.perms.length) perms.append(h('p', { class: 'empty' }, t('no_perms'))); p.perms.forEach(x => perms.append(h('span', { class: 'chip' + (DANGER.has(x) ? ' danger' : '') }, x)));
+  const seen = new Map(); const th = appTheme(p);
+  const add = (name, val) => { const c = VD.color(val, th.R); if (c && !seen.has(name)) seen.set(name, c); };
+  for (const k of ['colorPrimary', 'colorSecondary', 'colorBackground', 'windowBackground']) { const v = (S.night ? { ...p.theme, ...p.themeNight } : p.theme)[k]; if (v) add(k, v); }
+  for (const k in th.R.colors) add(k, th.R.colors[k]);
+  if (!seen.size) cols.append(h('p', { class: 'empty' }, '—')); seen.forEach((c, k) => cols.append(h('div', { class: 'swatch' }, h('i', { style: 'background:' + c }), h('span', {}, k), h('code', {}, c))));
+  notes.append(h('li', {}, t('w_approx')));
+  p.warnings.forEach(w => notes.append(h('li', {}, t('w_nolayout') + ': ' + w.v)));
+  if (S.lastUnsupported && S.lastUnsupported.size) notes.append(h('li', {}, t('w_unsup') + ': ' + [...S.lastUnsupported].join(', ')));
+  if (p.compose) notes.append(h('li', {}, t('approx_compose')));
+}
+
+/* ---------- loading ---------- */
+function setStatus(msg, kind) { const s = $('#status'); s.hidden = !msg; s.textContent = msg || ''; s.className = 'status ' + (kind || ''); }
+async function loadFS(fs, name, isDemo) {
+  setStatus(t('loading'));
+  try {
+    const p = await VD.parseProject(fs);
+    S.proj = p; S.demo = !!isDemo; S.name = name; S.stack = []; S.view = 'home'; S.useAr = false; S.night = false; S.rtl = false;
+    $('#opt-night').checked = false; $('#opt-rtl').checked = p.supportsRtl && false; $('#opt-ar').checked = false;
+    $('#row-ar').hidden = !Object.keys(p.resAr.strings).length;
+    $('#src-name').textContent = p.name; const tag = $('#src-tag'); tag.textContent = isDemo ? t('demo') : (p.lang || ''); tag.className = 'tag' + (isDemo ? ' demo' : '');
+    setStatus(t('loaded') + ': ' + p.activities.length + ' ' + (S.lang === 'ar' ? 'شاشات' : 'screens'), 'ok'); setTimeout(() => { if ($('#status').classList.contains('ok')) setStatus(''); }, 2500);
+    renderScreen(); renderScreens();
+  } catch (e) {
+    const m = { 'not-zip': 'e_notzip', 'no-manifest': 'e_nomanifest', apk: 'e_apk', 'bad-manifest': 'e_badmanifest' }[e.message] || 'e_generic';
+    setStatus(t(m), 'err'); console.error(e);
+  }
+}
+async function handleFiles(files, entriesFS) {
+  if (entriesFS) return loadFS(entriesFS, 'folder');
+  const arr = [...files]; if (!arr.length) return;
+  if (arr.length === 1 && /\.(zip|apk)$/i.test(arr[0].name)) {
+    if (/\.apk$/i.test(arr[0].name)) { setStatus(t('e_apk'), 'err'); return; }
+    try { await loadFS(await VD.fromZip(arr[0]), arr[0].name); } catch (e) { setStatus(t('e_notzip'), 'err'); }
+  } else loadFS(VD.fromFileList(arr), 'folder');
+}
+async function readEntries(items) {
+  const out = []; const walk = async (en, path) => {
+    if (en.isFile) await new Promise(res => en.file(f => { f._p = path + f.name; out.push(f); res(); }, res));
+    else if (en.isDirectory) { const rd = en.createReader(); let batch; do { batch = await new Promise(r => rd.readEntries(r, () => r([]))); for (const c of batch) await walk(c, path + en.name + '/'); } while (batch.length); }
+  };
+  for (const it of items) { const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); if (en) await walk(en, ''); }
+  return out;
+}
+
+/* ---------- device detection ---------- */
+function detectDevice() {
+  const sw = screen.width, sh = screen.height, dpr = window.devicePixelRatio || 1;
+  const mobile = Math.min(sw, sh) <= 600 && (navigator.maxTouchPoints > 0 || matchMedia('(pointer:coarse)').matches);
+  if (mobile) { S.W = Math.round(Math.min(sw, sh)); S.H = Math.min(900, Math.round(Math.max(sw, sh) - 24)); }
+  else { S.W = 360; S.H = 760; }
+  S.detectInfo = t('detected') + ' ' + sw + '×' + sh + ' @' + dpr.toFixed(2) + 'x · ' + t('using') + ' ' + S.W + '×' + S.H + ' (' + (mobile ? t('mobile_dev') : t('desktop_dev')) + ')';
+  syncDevice();
+}
+function syncDevice() { $('#in-w').value = S.W; $('#in-h').value = S.H; $('#detect-info').textContent = S.detectInfo; renderScreen(); }
+
+/* ---------- language / theme ---------- */
+function applyLang() {
+  document.documentElement.lang = S.lang; document.documentElement.dir = S.lang === 'ar' ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i]').forEach(e => e.textContent = t(e.dataset.i));
+  $('#lang-ar').setAttribute('aria-pressed', S.lang === 'ar'); $('#lang-en').setAttribute('aria-pressed', S.lang === 'en');
+  $('#phone').style.fontFamily = ''; document.body.style.fontFamily = S.lang === 'ar' ? 'var(--font-ar)' : '';
+  if (S.proj) { $('#src-tag').textContent = S.demo ? t('demo') : (S.proj.lang || ''); }
+  syncDeviceInfo(); renderScreens(); if (S.proj) renderScreen();
+}
+function syncDeviceInfo() { if (S.detectInfo) detectDevice(); }
+function applyTheme() { document.documentElement.setAttribute('data-theme', S.theme); store.set('vd-theme', S.theme); }
+
+/* ---------- wire up ---------- */
+function init() {
+  S.lang = store.get('vd-lang') || 'ar'; S.theme = store.get('vd-theme') || 'dark';
+  const ex = document.documentElement.getAttribute('data-theme'); if (!store.get('vd-theme') && ex === 'light') S.theme = 'light';
+  applyTheme();
+  $('#lang-ar').onclick = () => { S.lang = 'ar'; store.set('vd-lang', 'ar'); applyLang(); };
+  $('#lang-en').onclick = () => { S.lang = 'en'; store.set('vd-lang', 'en'); applyLang(); };
+  $('#theme-btn').onclick = () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; applyTheme(); };
+  $('#pick-zip').onclick = () => $('#f-zip').click(); $('#pick-dir').onclick = () => $('#f-dir').click();
+  $('#f-zip').onchange = e => { handleFiles(e.target.files); e.target.value = ''; };
+  $('#f-dir').onchange = e => { handleFiles(e.target.files); e.target.value = ''; };
+  $('#pick-demo').onclick = () => loadFS(VD.demoFiles(), 'TrailNotes', true);
+  $('#b-back').onclick = goBack; $('#b-home').onclick = goHome;
+  $('#detect').onclick = detectDevice;
+  $('#rotate').onclick = () => { [S.W, S.H] = [S.H, S.W]; syncDevice(); };
+  $('#in-w').onchange = e => { S.W = Math.max(240, Math.min(700, +e.target.value || 360)); S.detectInfo = ''; syncDevice(); };
+  $('#in-h').onchange = e => { S.H = Math.max(400, Math.min(1100, +e.target.value || 760)); S.detectInfo = ''; syncDevice(); };
+  $('#opt-night').onchange = e => { S.night = e.target.checked; renderScreen(); };
+  $('#opt-rtl').onchange = e => { S.rtl = e.target.checked; renderScreen(); };
+  $('#opt-ar').onchange = e => { S.useAr = e.target.checked; renderScreen(); };
+  let dc = 0; const drop = $('#drop');
+  addEventListener('dragenter', e => { e.preventDefault(); dc++; drop.hidden = false; });
+  addEventListener('dragleave', e => { dc = Math.max(0, dc - 1); if (!dc) drop.hidden = true; });
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', async e => { e.preventDefault(); dc = 0; drop.hidden = true; const dt = e.dataTransfer; if (!dt) return;
+    const items = dt.items && [...dt.items]; const dirs = items && items.some(i => i.webkitGetAsEntry && i.webkitGetAsEntry() && i.webkitGetAsEntry().isDirectory);
+    if (dirs) { const files = await readEntries(items); const fs = new Map(); for (const f of files) fs.set(f._p, { bytes: async () => new Uint8Array(await f.arrayBuffer()), size: f.size }); loadFS(fs, 'folder'); }
+    else handleFiles(dt.files); });
+  new ResizeObserver(() => { if (S.proj) fit(); }).observe($('#stage-box'));
+  detectDevice(); applyLang();
+  loadFS(VD.demoFiles(), 'TrailNotes', true);
+  setInterval(() => { if (S.view === 'home' && S.proj) { const c = $('.clock b'); if (c) { const d = new Date(); c.textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); } } }, 20000);
+}
+init();
+
+</script>
+</body>
+</html>
