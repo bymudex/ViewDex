@@ -6,6 +6,16 @@
 <title>ViewDex</title>
 <meta name="claude:search" content="ViewDex previews an Android app from its source project. Drop a ZIP or folder and see the app icon on a phone home screen, open it, move between its screens and try switches, lists and fields. Shows manifest details, permissions, screens and theme colors. Arabic RTL and English, light and dark. Resembles an Android emulator or layout preview.">
 <meta name="claude:viewport-fit-sides" content="cover">
+<meta name="theme-color" content="#0d1312">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ViewDex">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="48x48" href="favicon-48.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 /* Layout: three columns on desktop (screens + preview settings | phone stage | app details), one stacked column on phones.
@@ -36,6 +46,7 @@ button { cursor: pointer; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding-block: 16px; }
 .brand { display: flex; align-items: baseline; gap: 10px; margin-inline-end: auto; min-width: 0; }
+.brand .logo { align-self: center; border-radius: 8px; flex: none; }
 .brand h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; font-weight: 700; }
 .brand p { margin: 0; color: var(--muted); font-size: 13px; }
 .tools { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -205,7 +216,7 @@ button { cursor: pointer; }
 <body>
 
 <header class="top">
-  <div class="brand"><h1>ViewDex</h1><p data-i="tag"></p></div>
+  <div class="brand"><img class="logo" src="icon.svg" alt="" width="32" height="32"><h1>ViewDex</h1><p data-i="tag"></p></div>
   <div class="tools">
     <div class="seg" role="group" aria-label="Language"><button type="button" id="lang-ar" aria-pressed="false">عربي</button><button type="button" id="lang-en" aria-pressed="false">EN</button></div>
     <button type="button" class="btn" id="theme-btn"><span data-i="theme"></span></button>
@@ -248,6 +259,7 @@ button { cursor: pointer; }
   </div>
 </main>
 <div class="drop" id="drop" hidden><span data-i="drop_here"></span></div>
+<script>if ("serviceWorker" in navigator && location.protocol.startsWith("http")) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
 <script>
 /* ===== ViewDex core: ZIP reader, Android project parser, demo project ===== */
 const VD = {};
@@ -391,13 +403,24 @@ VD.parseProject = async function (fs0) {
   }
   const warnings = [];
   const manifests = VD.find(fs, /(^|\/)src\/main\/AndroidManifest\.xml$/).concat(VD.find(fs, /(^|\/)AndroidManifest\.xml$/));
-  if (!manifests.length) {
+  let mpath = manifests[0], mtext = null;
+  if (!mpath) {
     if (VD.find(fs, /\.apk$/i).length) throw new Error('apk');
-    throw new Error('no-manifest');
+    // Kotlin/Java files only: build a minimal manifest from the Activity classes
+    const found = []; let pk = '';
+    for (const p of VD.find(fs, /\.(kt|java)$/)) {
+      const t = VD.kt.strip((await VD.text(fs, p)) || '');
+      pk = pk || (t.match(/^\s*package\s+([\w.]+)/m) || [])[1] || '';
+      const re = /\bclass\s+(\w+)\s*(?:\([^)]*\))?\s*(?::|extends)\s*[\w.]*Activity\b/g; let m;
+      while ((m = re.exec(t))) found.push(m[1]);
+    }
+    if (!found.length) throw new Error('no-manifest');
+    found.sort((a, b) => (b === 'MainActivity') - (a === 'MainActivity'));
+    mtext = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="' + pk + '"><application android:label="' + (pk.split('.').pop() || 'App') + '">' + found.map((n, i) => '<activity android:name=".' + n + '">' + (i === 0 ? '<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>' : '') + '</activity>').join('') + '</application></manifest>';
+    mpath = 'AndroidManifest.xml';
   }
-  const mpath = manifests[0];
   const base = mpath.replace(/AndroidManifest\.xml$/, '');
-  const mdoc = VD.xml(await VD.text(fs, mpath));
+  const mdoc = VD.xml(mtext || await VD.text(fs, mpath));
   if (!mdoc) throw new Error('bad-manifest');
   const root = mdoc.documentElement;
   const pkg = root.getAttribute('package') || '';
@@ -424,7 +447,10 @@ VD.parseProject = async function (fs0) {
   // source files
   const srcFiles = VD.find(fs, /\.(java|kt)$/);
   const srcText = {};
-  for (const p of srcFiles) srcText[p] = await VD.text(fs, p);
+  for (const p of srcFiles) srcText[p] = VD.kt.strip((await VD.text(fs, p)) || '');
+  const ktInfo = VD.kt.projectInfo(Object.values(srcText));
+  if (!theme.colorPrimary && ktInfo.primary) theme.colorPrimary = ktInfo.primary;
+  if (!themeNight.colorPrimary && ktInfo.primaryDark) themeNight.colorPrimary = ktInfo.primaryDark;
   const compose = Object.values(srcText).some(t => /@Composable/.test(t)) && !VD.find(fs, /res\/layout\/[^/]+\.xml$/).length;
 
   // activities
@@ -439,10 +465,13 @@ VD.parseProject = async function (fs0) {
     for (const [p, t] of Object.entries(srcText)) {
       if (new RegExp('\\b(class|object)\\s+' + short + '\\b').test(t)) {
         src = p;
-        const m = t.match(/setContentView\(\s*R\.layout\.(\w+)/) || t.match(/ActivityMainBinding|Activity(\w+)Binding/);
-        if (m && m[1]) layout = m[1];
+        const m = t.match(/setContentView\(\s*(?:[\w.]+\s*,\s*)?R\.layout\.(\w+)/);
+        if (m) layout = m[1];
         else {
-          const b = t.match(/(\w+)Binding\.inflate/); if (b) layout = b[1].replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+          for (const b of t.matchAll(/\b([A-Z]\w*?)Binding\b/g)) {
+            const cand = b[1].replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+            if (VD.find(fs, new RegExp('res/layout[^/]*/' + cand + '\\.xml$')).length) { layout = cand; break; }
+          }
         }
         break;
       }
@@ -491,6 +520,62 @@ VD.parseProject = async function (fs0) {
     const t = a.src ? srcText[a.src] : '';
     const re = /R\.id\.(\w+)[\s\S]{0,260}?setOnClickListener[\s\S]{0,320}?\b(\w+)(?:::class\.java|\.class)\b/g; let m;
     while ((m = re.exec(t))) if (activities.some(o => o.short === m[2])) a.clicks[m[1]] = m[2];
+  }
+
+  // Kotlin click listeners: binding.btn.setOnClickListener { ... }, helper functions, when(v.id)
+  const shortsList = activities.map(x => x.short);
+  for (const a of activities) {
+    const t = a.src ? srcText[a.src] : '';
+    if (t) a.clicks = Object.assign({}, VD.kt.clicks(t, shortsList), a.clicks);
+  }
+
+  // Jetpack Compose written in Kotlin: read the UI from source
+  if (compose || Object.values(srcText).some(t => /@Composable/.test(t) && /setContent\s*\{/.test(t))) {
+    const texts = Object.values(srcText), fns = VD.kt.userFns(texts), kfun = VD.kt.functions(texts.join('\n'));
+    const mk = () => ({ uid: 0, guard: 0, clicks: {}, menus, routes: [], routeNames: ktInfo.routeNames, colors: ktInfo.colors, shorts: shortsList, fns, kfun, stack: [], bindStr: [], bindLam: [], nav: null });
+    const wrap = kids => ({ tag: 'LinearLayout', a: { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'match_parent' }, kids });
+    const extra = [];
+    for (const a of activities.slice()) {
+      if (a.tree || !a.src) continue;
+      const t = srcText[a.src], sm = /setContent\s*\{/.exec(t); if (!sm) continue;
+      const o = t.indexOf('{', sm.index), c = VD.kt.close(t, o); if (c < 0) continue;
+      const ctx = mk(); let kids = VD.kt.compose(t.slice(o + 1, c), ctx);
+      if (ctx.nav && ctx.routes.length) {
+        const startR = VD.kt.resolveRoute(ctx.nav.startExpr, ctx) || ctx.routes[0].route;
+        const shortOf = r => r === startR ? a.short : (shortsList.includes(r) ? 'route_' + r : r);
+        const fix = cl => { for (const k in cl) if (ctx.routes.some(r => r.route === cl[k])) cl[k] = shortOf(cl[k]); return cl; };
+        const screens = {}, mainClicks = ctx.clicks;
+        for (const r of ctx.routes) { ctx.clicks = {}; ctx.stack = []; ctx.bindStr = []; ctx.bindLam = []; screens[r.route] = { kids: VD.kt.compose(r.block, ctx), clicks: fix(ctx.clicks) }; }
+        const sr = screens[startR] || { kids: [], clicks: {} };
+        const rest = kids.filter(k => k.tag !== '__nav__');
+        const merged = []; for (const k of kids) { if (k.tag === '__nav__') merged.push(...sr.kids); else merged.push(k); }
+        kids = merged; const allClicks = Object.assign({}, fix(mainClicks), sr.clicks);
+        for (const r of ctx.routes) if (r.route !== startR) {
+          const sh = shortOf(r.route), cl = screens[r.route].clicks;
+          extra.push({ name: sh, short: sh, label: VD.kt.pretty(r.route), isMain: false, layout: null, tree: wrap(screens[r.route].kids), src: a.src, targets: [...new Set(Object.values(cl))].filter(x => x !== '__back'), clicks: cl });
+        }
+        a.clicks = Object.assign(a.clicks || {}, allClicks);
+        a.targets = [...new Set([...(a.targets || []), ...Object.values(allClicks).filter(x => x !== '__back')])];
+      } else { a.clicks = Object.assign(a.clicks || {}, ctx.clicks); a.targets = [...new Set([...(a.targets || []), ...Object.values(ctx.clicks).filter(x => x !== '__back')])]; }
+      a.tree = wrap(kids);
+    }
+    activities.push(...extra);
+  }
+
+  // Classic Views built in code (no XML layout): screens come from `when (screen) { "x" -> xScreen() }` + helper functions
+  for (const a of activities.slice()) {
+    if (!a.src || (a.tree && a.tree.kids && a.tree.kids.length)) continue;
+    let v = null; try { v = VD.kt.views(srcText[a.src], Object.values(srcText).join('\n'), { label: a.label }); } catch (e) { v = null; }
+    if (!v) continue;
+    const shortOf = r => r === v.start ? a.short : 'route_' + r;
+    const fixClicks = cl => { const o = {}; for (const k in cl) o[k] = cl[k] === '__back' ? '__back' : shortOf(cl[k]); return o; };
+    const frame = s => ({ tag: 'LinearLayout', a: { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'match_parent', background: v.colors.bg }, kids: [s.header,
+      { tag: 'ScrollView', a: { layout_width: 'match_parent', layout_height: '0dp', layout_weight: '1' }, kids: [{ tag: 'LinearLayout', a: { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'wrap_content', paddingHorizontal: '16dp', paddingBottom: '40dp' }, kids: s.kids }] }] });
+    for (const s of v.screens) {
+      const cl = fixClicks(s.clicks), tg = [...new Set(Object.values(cl))].filter(x => x !== '__back');
+      if (s.route === v.start) { a.tree = frame(s); a.clicks = Object.assign(a.clicks || {}, cl); a.targets = [...new Set([...(a.targets || []), ...tg])]; }
+      else activities.push({ name: shortOf(s.route), short: shortOf(s.route), label: s.title, isMain: false, layout: null, tree: frame(s), src: a.src, targets: tg, clicks: cl });
+    }
   }
 
   // icon
@@ -572,6 +657,488 @@ VD.demoFiles = function () {
   });
 };
 
+/* ===== ViewDex Kotlin reader: comments, click targets, Jetpack Compose -> view model ===== */
+VD.kt = {};
+
+/* remove // and block comments, keep strings intact */
+VD.kt.strip = function (s) {
+  let o = '', i = 0; const n = s.length;
+  while (i < n) {
+    const c = s[i], d = s[i + 1];
+    if (c === '/' && d === '/') { while (i < n && s[i] !== '\n') i++; continue; }
+    if (c === '/' && d === '*') { i += 2; while (i < n && !(s[i] === '*' && s[i + 1] === '/')) i++; i += 2; continue; }
+    if (c === '"' && s.startsWith('"""', i)) { const e = s.indexOf('"""', i + 3); const j = e < 0 ? n : e + 3; o += s.slice(i, j); i = j; continue; }
+    if (c === '"' || c === "'") { let j = i + 1; while (j < n && s[j] !== c && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } o += s.slice(i, j + 1); i = j + 1; continue; }
+    o += c; i++;
+  }
+  return o;
+};
+
+/* index of the bracket that closes s[i] ( ( { [ ), or -1 */
+VD.kt.close = function (s, i) {
+  const pairs = { '(': ')', '{': '}', '[': ']' }, st = [];
+  for (let k = i; k < s.length; k++) {
+    const c = s[k];
+    if (c === '"') {
+      if (s.startsWith('"""', k)) { const e = s.indexOf('"""', k + 3); if (e < 0) return -1; k = e + 2; continue; }
+      k++; while (k < s.length && s[k] !== '"' && s[k] !== '\n') { if (s[k] === '\\') k++; k++; } continue;
+    }
+    if (c === "'") { k++; while (k < s.length && s[k] !== "'" && s[k] !== '\n') { if (s[k] === '\\') k++; k++; } continue; }
+    if (pairs[c]) st.push(pairs[c]);
+    else if (c === ')' || c === '}' || c === ']') { if (st.pop() !== c) return -1; if (!st.length) return k; }
+  }
+  return -1;
+};
+
+/* split call arguments at top-level commas -> [{name, v}] */
+VD.kt.args = function (s) {
+  const parts = []; let cur = '', depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k];
+    if (c === '"') {
+      let j = k + 1;
+      if (s.startsWith('"""', k)) { const e = s.indexOf('"""', k + 3); j = e < 0 ? s.length : e + 3; } else { while (j < s.length && s[j] !== '"' && s[j] !== '\n') { if (s[j] === '\\') j++; j++; } j++; }
+      cur += s.slice(k, j); k = j - 1; continue;
+    }
+    if (c === '(' || c === '{' || c === '[') depth++;
+    else if (c === ')' || c === '}' || c === ']') depth--;
+    if (c === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += c;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts.map(p => { const m = p.match(/^\s*(\w+)\s*=(?!=)\s*([\s\S]*)$/); return m ? { name: m[1], v: m[2].trim() } : { name: null, v: p.trim() }; });
+};
+
+/* ---------- value helpers ---------- */
+VD.kt.lit = function (e, bind) {
+  if (!e) return null;
+  let m = e.match(/R\.string\.(\w+)/); if (m) return '@string/' + m[1];
+  m = e.match(/^\s*"""([\s\S]*?)"""/) || e.match(/^\s*"((?:[^"\\]|\\.)*)"/);
+  if (m) return m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\'/g, "'").replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\$\{?(\w+)\}?/g, (x, v) => (bind && bind[v] != null) ? bind[v] : x);
+  m = e.match(/^\s*([A-Za-z_]\w*)\s*$/); if (m && bind && bind[m[1]] != null) return bind[m[1]];
+  return null;
+};
+VD.kt.NAMED = { Red: '#F44336', Blue: '#2196F3', Green: '#4CAF50', White: '#FFFFFF', Black: '#000000', Gray: '#9E9E9E', DarkGray: '#444444', LightGray: '#CCCCCC', Yellow: '#FFEB3B', Cyan: '#00BCD4', Magenta: '#E91E63' };
+VD.kt.color = function (e, vals) {
+  if (!e) return null;
+  let m = e.match(/Color\(\s*0x([0-9a-fA-F]{6,8})\s*\)/); if (m) return '#' + m[1].slice(-6);
+  m = e.match(/colorResource\(\s*(?:id\s*=\s*)?R\.color\.(\w+)/); if (m) return '@color/' + m[1];
+  m = e.match(/\bColor\.(\w+)\b/); if (m && VD.kt.NAMED[m[1]]) return VD.kt.NAMED[m[1]];
+  m = e.match(/^\s*([A-Za-z_]\w*)\s*$/); if (m && vals && vals[m[1]]) return vals[m[1]];
+  return null;
+};
+const KT_TYPO = { displayLarge: 57, displayMedium: 45, displaySmall: 36, headlineLarge: 32, headlineMedium: 28, headlineSmall: 24, titleLarge: 22, titleMedium: 16, titleSmall: 14, bodyLarge: 16, bodyMedium: 14, bodySmall: 12, labelLarge: 14, labelMedium: 12, labelSmall: 11, h1: 40, h2: 34, h3: 30, h4: 26, h5: 24, h6: 20, subtitle1: 16, subtitle2: 14, body1: 16, body2: 14, caption: 12 };
+const KT_NUM = /(\d+(?:\.\d+)?)/;
+VD.kt.modifier = function (expr, a, vals) {
+  if (!expr) return;
+  let m;
+  if (/fillMaxSize\(/.test(expr)) a.layout_width = a.layout_height = 'match_parent';
+  else { if (/fillMaxWidth\(/.test(expr)) a.layout_width = 'match_parent'; if (/fillMaxHeight\(/.test(expr)) a.layout_height = 'match_parent'; }
+  if ((m = expr.match(/\.size\(\s*(\d+(?:\.\d+)?)\.dp/))) a.layout_width = a.layout_height = m[1] + 'dp';
+  if ((m = expr.match(/\.height\(\s*(\d+(?:\.\d+)?)\.dp/))) a.layout_height = m[1] + 'dp';
+  if ((m = expr.match(/\.width\(\s*(\d+(?:\.\d+)?)\.dp/))) a.layout_width = m[1] + 'dp';
+  if ((m = expr.match(/\.weight\(\s*(\d+(?:\.\d+)?)f?/))) a.layout_weight = m[1];
+  if ((m = expr.match(/\.padding\(([^)]*)\)/))) {
+    const as = VD.kt.args(m[1]), dp = v => { const k = v && v.match(/(\d+(?:\.\d+)?)\.dp/); return k ? k[1] + 'dp' : null; };
+    if (as.length === 1 && !as[0].name) { const d = dp(as[0].v); if (d) a.padding = d; }
+    else for (const x of as) {
+      const d = dp(x.v); if (!d) continue;
+      if (x.name === 'horizontal') { a.paddingLeft = a.paddingRight = a.paddingStart = a.paddingEnd = d; }
+      else if (x.name === 'vertical') { a.paddingTop = a.paddingBottom = d; }
+      else if (x.name === 'start') { a.paddingStart = d; } else if (x.name === 'end') { a.paddingEnd = d; }
+      else if (x.name === 'top') a.paddingTop = d; else if (x.name === 'bottom') a.paddingBottom = d;
+    }
+  }
+  if ((m = expr.match(/\.background\(\s*([^)]*\)?)/))) { const c = VD.kt.color(m[1], vals); if (c) a.background = c; }
+  if (/\.clickable\b/.test(expr)) a.clickable = 'true';
+};
+
+/* ---------- navigation targets inside a lambda / function body ---------- */
+VD.kt.resolveRoute = function (expr, ctx) {
+  if (!expr) return null;
+  const lit = expr.match(/^\s*"([^"$]+)/); if (lit) return ctx.routes.find(r => r.route === lit[1]) ? lit[1] : (ctx.routes.find(r => r.route.split('/')[0] === lit[1].split('/')[0]) || {}).route || null;
+  const id = expr.replace(/\.route\b/, '').match(/(\w+)\s*(?:\(|$|\.)?[^\w]*$/);
+  const nm = id ? id[1] : null; if (!nm) return null;
+  const val = ctx.routeNames[nm]; const key = (val || nm).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const r = ctx.routes.find(r => r.route.split('/')[0].toLowerCase().replace(/[^a-z0-9]/g, '') === key || (r.route.toLowerCase().replace(/[^a-z0-9]/g, '')) === key);
+  return r ? r.route : null;
+};
+VD.kt.target = function (body, ctx, depth = 0) {
+  if (!body) return null;
+  let m;
+  if ((m = body.match(/\bnavigate\(\s*([^)]*)\)/))) { const r = VD.kt.resolveRoute(m[1].split(',')[0], ctx); if (r) return r; }
+  const re = /\b(\w+)(?:::class\.java|\.class)\b/g;
+  while ((m = re.exec(body))) if (ctx.shorts.includes(m[1])) return m[1];
+  if (/\b(popBackStack|navigateUp|onBackPressed|finish)\(/.test(body) || /onBackPressedDispatcher/.test(body)) return '__back';
+  if (depth < 2) {
+    const calls = body.match(/\b[a-z]\w*(?=\(\s*\))/g) || [];
+    for (const c of calls) {
+      if (ctx.bindLam.length) { const b = ctx.bindLam[ctx.bindLam.length - 1][c]; if (b != null) { const r = VD.kt.target(b, ctx, depth + 1); if (r) return r; } }
+      const f = ctx.kfun[c]; if (f) { const r = VD.kt.target(f, ctx, depth + 1); if (r) return r; }
+    }
+  }
+  return null;
+};
+
+/* ---------- click map for classic View projects written in Kotlin ---------- */
+VD.kt.clicks = function (t, shorts, ctx0) {
+  const ctx = ctx0 || { shorts, routes: [], routeNames: {}, bindLam: [], kfun: VD.kt.functions(t) };
+  const map = {}, snake = s => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+  const put = (id, tg) => { if (!tg || tg === '__back') return; map[id] = tg; map[snake(id)] = tg; };
+  let m;
+  const re = /(\w+)\s*\.setOnClickListener\s*\(?\s*\{/g;
+  while ((m = re.exec(t))) { const o = t.indexOf('{', m.index + m[0].length - 1), c = VD.kt.close(t, o); if (c > 0) put(m[1], VD.kt.target(t.slice(o, c + 1), ctx)); }
+  const re2 = /R\.id\.(\w+)\s*->\s*([^\n]*)/g;
+  while ((m = re2.exec(t))) put(m[1], VD.kt.target(m[2], ctx));
+  return map;
+};
+VD.kt.functions = function (t) {
+  const out = {}, re = /\bfun\s+(\w+)\s*\([^)]*\)[^{=\n]*\{/g; let m;
+  while ((m = re.exec(t))) { const o = m.index + m[0].length - 1, c = VD.kt.close(t, o); if (c > 0) out[m[1]] = t.slice(o, c + 1); }
+  return out;
+};
+
+/* ---------- Jetpack Compose ---------- */
+const KT_BTN = { Button: '', OutlinedButton: 'outlined', TextButton: 'textbutton', FilledTonalButton: 'tonal', ElevatedButton: 'tonal', FilledTonalIconButton: '' };
+const KT_FIELD = ['TextField', 'OutlinedTextField', 'BasicTextField', 'SearchBar', 'DockedSearchBar'];
+const KT_BARS = ['TopAppBar', 'CenterAlignedTopAppBar', 'MediumTopAppBar', 'LargeTopAppBar'];
+const KT_COL = ['Column', 'LazyColumn', 'LazyVerticalGrid', 'LazyVerticalStaggeredGrid'], KT_ROW = ['Row', 'LazyRow', 'FlowRow'];
+const KT_FRAME = ['Box', 'Surface', 'BoxWithConstraints'], KT_CARD = ['Card', 'ElevatedCard', 'OutlinedCard'];
+const KT_CHIP = ['AssistChip', 'FilterChip', 'SuggestionChip', 'InputChip', 'ElevatedAssistChip'];
+const KT_PASS = ['MaterialTheme', 'CompositionLocalProvider', 'ModalNavigationDrawer', 'ModalDrawerSheet', 'SelectionContainer', 'Surface2', 'ProvideTextStyle', 'AnimatedVisibility', 'Crossfade', 'SwipeToDismissBox', 'PullToRefreshBox', 'Dialog'];
+
+VD.kt.userFns = function (srcs) {
+  const fns = {}, re = /@Composable\s+(?:(?:private|internal|public|inline)\s+)*fun\s+(\w+)\s*\(/g;
+  for (const t of srcs) {
+    let m; re.lastIndex = 0;
+    while ((m = re.exec(t))) {
+      const po = t.indexOf('(', m.index + m[0].length - 1), pc = VD.kt.close(t, po); if (pc < 0) continue;
+      const bo = t.indexOf('{', pc); if (bo < 0) continue;
+      const between = t.slice(pc + 1, bo); if (/=\s*$/.test(between.trim()) || between.includes('\n\n\n')) { /* expression body: fall through to block search only */ }
+      const bc = VD.kt.close(t, bo); if (bc < 0) continue;
+      const before = t.slice(Math.max(0, m.index - 80), m.index);
+      if (/@Preview/.test(before) || /@Preview/.test(t.slice(m.index, m.index + 40))) { }
+      const params = VD.kt.args(t.slice(po + 1, pc)).map(a => { const mm = a.v.match(/^\s*(\w+)\s*:\s*([\s\S]*)$/) || (a.name ? [0, a.name, a.v] : null); return mm ? { n: mm[1], t: mm[2] } : null; }).filter(Boolean);
+      fns[m[1]] = { params, body: t.slice(bo + 1, bc), preview: /@Preview/.test(before) };
+    }
+  }
+  return fns;
+};
+
+VD.kt.compose = function (block, ctx) {
+  const uid = () => ++ctx.uid;
+  const node = (tag, a, kids) => ({ tag, a: a || {}, kids: kids || [] });
+  const clickOf = (nd, lamExpr) => {
+    if (!lamExpr) return;
+    const idm = lamExpr.trim().match(/^\w+$/); if (idm && ctx.bindLam.length && ctx.bindLam[ctx.bindLam.length - 1][idm[0]] != null) lamExpr = ctx.bindLam[ctx.bindLam.length - 1][idm[0]];
+    const tg = VD.kt.target(lamExpr, ctx);
+    const id = 'kt_' + uid(); nd.a.id = '@+id/' + id; nd.a.clickable = 'true';
+    if (tg) ctx.clicks[id] = tg; else nd.a.onClick = (lamExpr.replace(/\s+/g, ' ').trim().slice(0, 40)) || 'onClick';
+  };
+  const lam = e => { if (e == null) return null; const t = e.trim(); if (t[0] === '{') { const c = VD.kt.close(t, 0); return c > 0 ? t.slice(1, c) : null; } return null; };
+  const firstText = (nodes) => { for (const n of nodes) { if (n.tag === 'TextView' && n.a.text != null) return n.a.text; const r = firstText(n.kids); if (r != null) return r; } return null; };
+  const textArg = (args, name) => { const a = args.find(x => x.name === name); if (!a) return null; const l = lam(a.v); if (l == null) return null; return firstText(scan(l)); };
+  const named = (args, n, i) => { const a = args.find(x => x.name === n); if (a) return a.v; const p = args.filter(x => !x.name)[i]; return p ? p.v : null; };
+  const bindStr = () => { const o = {}; for (const b of ctx.bindStr) Object.assign(o, b); return o; };
+  const sizeOf = (a) => { if (!a.layout_width) a.layout_width = 'wrap_content'; if (!a.layout_height) a.layout_height = 'wrap_content'; return a; };
+
+  function mergeToggles(kids) {
+    const out = [];
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i], nx = kids[i + 1], tg = /^(Switch|CheckBox|RadioButton)$/;
+      if (k.tag === 'TextView' && nx && tg.test(nx.tag) && nx.a.text == null) { nx.a.text = k.a.text; nx.a.layout_width = 'match_parent'; out.push(nx); i++; }
+      else if (tg.test(k.tag) && nx && nx.tag === 'TextView' && k.a.text == null) { k.a.text = nx.a.text; k.a.layout_width = 'match_parent'; out.push(k); i++; }
+      else out.push(k);
+    }
+    return out;
+  }
+
+  function build(name, args, trailing, full) {
+    const a = {}, mod = args.find(x => x.name === 'modifier'); const modExpr = mod ? mod.v : (args[0] && !args[0].name && /^Modifier|^\w+Modifier/.test(args[0].v) ? args[0].v : null);
+    VD.kt.modifier(modExpr, a, ctx.colors);
+    const bs = bindStr(), inner = () => scan(trailing || '');
+    const gap = (nodes, horiz) => {
+      const ar = args.find(x => x.name === (horiz ? 'horizontalArrangement' : 'verticalArrangement')); const sp = ar && ar.v.match(/spacedBy\(\s*(\d+(?:\.\d+)?)\.dp/);
+      if (sp) nodes.forEach((k, i) => { if (i) k.a[horiz ? 'layout_marginStart' : 'layout_marginTop'] = sp[1] + 'dp'; });
+    };
+    if (KT_COL.includes(name) || KT_ROW.includes(name)) {
+      const horiz = KT_ROW.includes(name); a.orientation = horiz ? 'horizontal' : 'vertical';
+      let kids = inner(); if (horiz) kids = mergeToggles(kids); gap(kids, horiz);
+      const va = (args.find(x => x.name === 'verticalArrangement' || x.name === 'verticalAlignment') || {}).v || '', ha = (args.find(x => x.name === 'horizontalAlignment' || x.name === 'horizontalArrangement') || {}).v || '';
+      const g = []; if (/Center\b|CenterVertically/.test(va)) g.push('center_vertical'); if (/CenterHorizontally|Arrangement\.Center|SpaceEvenly|SpaceAround/.test(ha)) g.push('center_horizontal'); if (/Arrangement\.End|Alignment\.End/.test(ha)) g.push('end'); if (/Arrangement\.Bottom/.test(va)) g.push('bottom');
+      if (g.length) a.gravity = g.join('|');
+      if (!a.layout_width) a.layout_width = 'match_parent';
+      if (!a.layout_height) a.layout_height = 'wrap_content';
+      if (name.startsWith('Lazy') && (a.layout_height === 'match_parent')) { a.layout_height = 'match_parent'; }
+      return node(name.startsWith('Lazy') && !horiz ? 'ScrollView' : 'LinearLayout', name.startsWith('Lazy') && !horiz ? { ...a, layout_width: a.layout_width } : a, name.startsWith('Lazy') && !horiz ? [node('LinearLayout', { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'wrap_content', gravity: a.gravity }, (gap(kids, false), kids))] : kids);
+    }
+    if (KT_FRAME.includes(name)) { return node('FrameLayout', a, inner()); }
+    if (KT_CARD.includes(name)) { a.layout_width = a.layout_width || 'match_parent'; return node('CardView', a, [node('LinearLayout', { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'wrap_content', padding: '12dp' }, inner())]); }
+    if (name === 'Text') {
+      let text = VD.kt.lit(named(args, 'text', 0), bs); const raw = named(args, 'text', 0);
+      if (text == null && raw) text = '{' + raw.replace(/\s+/g, ' ').slice(0, 24) + '}';
+      a.text = text == null ? '' : text;
+      const fs = args.find(x => x.name === 'fontSize'); let m;
+      if (fs && (m = fs.v.match(KT_NUM))) a.textSize = m[1] + 'sp';
+      const st = args.find(x => x.name === 'style'); if (st && (m = st.v.match(/(?:typography|Typography)\.(\w+)|\b(h[1-6]|subtitle[12]|body[12]|caption)\b/))) { const k = m[1] || m[2]; if (KT_TYPO[k] && !a.textSize) a.textSize = KT_TYPO[k] + 'sp'; if (/^(title|headline|display|h\d|subtitle)/.test(k)) a.textStyle = 'bold'; }
+      const fw = args.find(x => x.name === 'fontWeight'); if (fw && /Bold|SemiBold|W[6-9]00/.test(fw.v)) a.textStyle = 'bold';
+      const co = args.find(x => x.name === 'color'); if (co) { const c = VD.kt.color(co.v, ctx.colors); if (c) a.textColor = c; }
+      const ta = args.find(x => x.name === 'textAlign'); if (ta && /Center/.test(ta.v)) { a.gravity = 'center_horizontal'; if (!a.layout_width) a.layout_width = 'match_parent'; } else if (ta && /End/.test(ta.v)) { a.gravity = 'end'; if (!a.layout_width) a.layout_width = 'match_parent'; }
+      return node('TextView', sizeOf(a));
+    }
+    if (name in KT_BTN || name === 'IconButton' || name === 'ExtendedFloatingActionButton' || name === 'FloatingActionButton' || name === 'SmallFloatingActionButton' || name === 'LargeFloatingActionButton' || name === 'FilledIconButton' || name === 'OutlinedIconButton') {
+      const click = named(args, 'onClick', 0), kids = inner();
+      if (/FloatingActionButton/.test(name)) { const nd = node(name === 'ExtendedFloatingActionButton' ? 'ExtendedFloatingActionButton' : 'FloatingActionButton', a); if (name === 'ExtendedFloatingActionButton') a.text = textArg(args, 'text') || firstText(kids) || ''; clickOf(nd, lam(click) || click); return nd; }
+      if (/IconButton/.test(name)) { const nd = node('ImageButton', a); clickOf(nd, lam(click)); return nd; }
+      a.text = firstText(kids) || ''; a.style = KT_BTN[name]; if (!a.layout_width) a.layout_width = 'wrap_content'; if (!a.layout_height) a.layout_height = 'wrap_content';
+      const nd = node('Button', a); clickOf(nd, lam(click) || click); return nd;
+    }
+    if (KT_FIELD.includes(name)) {
+      a.hint = textArg(args, 'label') || textArg(args, 'placeholder') || ''; if (!a.layout_width) a.layout_width = 'match_parent';
+      const kt = args.find(x => x.name === 'keyboardOptions'); if (kt && /Number/.test(kt.v)) a.inputType = 'number'; if (kt && /Password/.test(kt.v) || args.some(x => x.name === 'visualTransformation' && /Password/.test(x.v))) a.inputType = 'textPassword';
+      const val = args[0] && !args[0].name ? args[0] : args.find(x => x.name === 'value'); const lv = val && VD.kt.lit(val.v, bs); if (lv) a.text = lv;
+      return node('EditText', a);
+    }
+    if (name === 'Switch') { a.checked = /checked\s*=\s*true/.test(full) ? 'true' : 'false'; return node('Switch', sizeOf(a)); }
+    if (name === 'Checkbox' || name === 'TriStateCheckbox') { a.checked = /checked\s*=\s*true/.test(full) || /^\s*true\b/.test(full) ? 'true' : 'false'; return node('CheckBox', sizeOf(a)); }
+    if (name === 'RadioButton') { a.checked = /selected\s*=\s*true/.test(full) ? 'true' : 'false'; return node('RadioButton', sizeOf(a)); }
+    if (name === 'Slider' || name === 'RangeSlider') { if (!a.layout_width) a.layout_width = 'match_parent'; return node('Slider', a); }
+    if (name === 'LinearProgressIndicator') { if (!a.layout_width) a.layout_width = 'match_parent'; const m = full.match(/progress\s*=\s*(?:\{\s*)?(\d*\.?\d+)f?/); a.progress = m ? String(Math.round(parseFloat(m[1]) * 100)) : '40'; a.max = '100'; return node('LinearProgressIndicator', a); }
+    if (name === 'CircularProgressIndicator') return node('CircularProgressIndicator', sizeOf(a));
+    if (name === 'Icon' || name === 'Image' || name === 'AsyncImage' || name === 'SubcomposeAsyncImage') { if (!a.layout_width) a.layout_width = name === 'Icon' ? '24dp' : 'wrap_content'; if (!a.layout_height) a.layout_height = name === 'Icon' ? '24dp' : '120dp'; return node('ImageView', a); }
+    if (name === 'Spacer') { if (!a.layout_height) a.layout_height = '8dp'; if (!a.layout_width) a.layout_width = 'wrap_content'; if (a.layout_width === 'match_parent' || /width\(/.test(modExpr || '')) { } return node('Space', a); }
+    if (name === 'Divider' || name === 'HorizontalDivider') { a.layout_height = '1dp'; a.layout_width = 'match_parent'; return node('View', a); }
+    if (KT_BARS.includes(name)) { a.title = textArg(args, 'title') || ''; a.layout_width = 'match_parent'; return node('Toolbar', a); }
+    if (name === 'Scaffold') {
+      const kids = [], nodesOf = n => { const l = lam((args.find(x => x.name === n) || {}).v); return l ? scan(l) : []; };
+      kids.push(...nodesOf('topBar')); const body = inner(); const fab = nodesOf('floatingActionButton'), bot = nodesOf('bottomBar');
+      const content = args.find(x => x.name === 'content'); const cn = content ? (lam(content.v) ? scan(lam(content.v)) : []) : body;
+      const wrap = node('LinearLayout', { orientation: 'vertical', layout_width: 'match_parent', layout_height: '0dp', layout_weight: '1' }, cn);
+      return node('LinearLayout', { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'match_parent' }, [...kids, wrap, ...bot, ...fab]);
+    }
+    if (name === 'NavigationBar' || name === 'BottomAppBar' || name === 'NavigationRail') {
+      const labels = []; const r = /label\s*=\s*\{/g; let m; const src = trailing || '';
+      while ((m = r.exec(src))) { const o = src.indexOf('{', m.index), c = VD.kt.close(src, o); if (c > 0) { const t = firstText(scan(src.slice(o + 1, c))); if (t) labels.push(t); } }
+      if (name === 'BottomAppBar' || !labels.length) return node('LinearLayout', { orientation: 'horizontal', layout_width: 'match_parent', layout_height: '56dp', gravity: 'center' }, inner());
+      const key = 'kt_bn_' + uid(); ctx.menus[key] = labels; a.menu = '@menu/' + key; a.layout_width = 'match_parent'; return node('BottomNavigationView', a);
+    }
+    if (name === 'TabRow' || name === 'ScrollableTabRow' || name === 'PrimaryTabRow') return node('TabLayout', sizeOf(a));
+    if (KT_CHIP.includes(name)) { a.text = textArg(args, 'label') || ''; return node('Chip', sizeOf(a)); }
+    if (name === 'ListItem') {
+      const h = textArg(args, 'headlineContent') || textArg(args, 'headlineText') || firstText(inner()) || '', s = textArg(args, 'supportingContent') || textArg(args, 'supportingText');
+      const kids = [node('TextView', { text: h, textSize: '16sp', layout_width: 'match_parent', layout_height: 'wrap_content' })]; if (s) kids.push(node('TextView', { text: s, textSize: '13sp', layout_width: 'match_parent', layout_height: 'wrap_content' }));
+      return node('LinearLayout', { orientation: 'vertical', layout_width: 'match_parent', layout_height: 'wrap_content', padding: '12dp', ...a }, kids);
+    }
+    return null;
+  }
+
+  function scan(src, depth = 0) {
+    const out = []; if (!src || ctx.guard++ > 4000 || depth > 30) return out;
+    const re = /(?<![\w.])([A-Za-z_]\w*)\s*(?:<[^<>(){}\n]*>)?\s*([({])/g; let m;
+    while ((m = re.exec(src))) {
+      const name = m[1], open = m.index + m[0].length - 1;
+      const upper = /^[A-Z]/.test(name), isFn = ctx.fns[name], isBuilt = upper && (name in KT_BTN || KT_COL.includes(name) || KT_ROW.includes(name) || KT_FRAME.includes(name) || KT_CARD.includes(name) || KT_FIELD.includes(name) || KT_BARS.includes(name) || KT_CHIP.includes(name) || ['Text', 'Switch', 'Checkbox', 'TriStateCheckbox', 'RadioButton', 'Slider', 'RangeSlider', 'LinearProgressIndicator', 'CircularProgressIndicator', 'Icon', 'Image', 'AsyncImage', 'SubcomposeAsyncImage', 'Spacer', 'Divider', 'HorizontalDivider', 'Scaffold', 'NavigationBar', 'BottomAppBar', 'NavigationRail', 'TabRow', 'ScrollableTabRow', 'PrimaryTabRow', 'ListItem', 'IconButton', 'FilledIconButton', 'OutlinedIconButton', 'FloatingActionButton', 'SmallFloatingActionButton', 'LargeFloatingActionButton', 'ExtendedFloatingActionButton'].includes(name));
+      // lambda parameter of an inlined composable: content()
+      if (open === src.indexOf('(', m.index) && ctx.bindLam.length && ctx.bindLam[ctx.bindLam.length - 1][name] != null && !isFn && !isBuilt) {
+        const c = VD.kt.close(src, open); const lamTxt = ctx.bindLam[ctx.bindLam.length - 1][name]; const saved = ctx.bindLam; ctx.bindLam = ctx.bindLam.slice(0, -1);
+        out.push(...scan(lamTxt, depth + 1)); ctx.bindLam = saved; if (c > 0) re.lastIndex = c + 1; continue;
+      }
+      if (name === 'NavHost') {
+        const c = VD.kt.close(src, open); if (c < 0) continue; const args = VD.kt.args(src.slice(open + 1, c));
+        let tb = src.slice(c + 1).match(/^[ \t]*\{/); let block = '', end = c;
+        if (tb) { const o = c + 1 + tb[0].length - 1, cc = VD.kt.close(src, o); if (cc > 0) { block = src.slice(o + 1, cc); end = cc; } }
+        const nb = args.find(x => x.name === 'builder'); if (!block && nb) block = lam(nb.v) || '';
+        const sd = args.find(x => x.name === 'startDestination'); ctx.nav = { startExpr: sd ? sd.v : null, block };
+        const rr = /\bcomposable\s*\(([^)]*)\)\s*(?:\{|\s)/g; let mm;
+        while ((mm = rr.exec(block))) {
+          const a2 = VD.kt.args(mm[1]), rv = (a2.find(x => x.name === 'route') || a2[0] || {}).v || ''; const lit = rv.match(/"([^"]+)"/); let route = lit ? lit[1] : rv.trim();
+          if (!lit) { const nm = rv.replace(/\.route\b/, '').split('.').pop().trim(); route = ctx.routeNames[nm] || nm; }
+          const ro = block.indexOf('{', mm.index + mm[0].length - 1), rc = VD.kt.close(block, ro); if (ro < 0 || rc < 0) continue;
+          ctx.routes.push({ route, expr: rv, block: block.slice(ro + 1, rc) }); rr.lastIndex = rc + 1;
+        }
+        re.lastIndex = end + 1; out.push({ tag: '__nav__', a: {}, kids: [] }); continue;
+      }
+      if (name === 'composable' || name === 'navigation') { continue; }
+      if (isFn || isBuilt || (KT_PASS.includes(name))) {
+        const c = open === src.indexOf('(', m.index) && src[open] === '(' ? VD.kt.close(src, open) : -1;
+        let argsTxt = '', trailing = '', end;
+        if (src[open] === '(') { if (c < 0) continue; argsTxt = src.slice(open + 1, c); end = c; const tb = src.slice(c + 1).match(/^[ \t]*\{/); if (tb) { const o = c + 1 + tb[0].length - 1, cc = VD.kt.close(src, o); if (cc > 0) { trailing = src.slice(o + 1, cc); end = cc; } } }
+        else { const cc = VD.kt.close(src, open); if (cc < 0) continue; trailing = src.slice(open + 1, cc); end = cc; }
+        const args = VD.kt.args(argsTxt);
+        if (isFn && !KT_PASS.includes(name)) {
+          const f = ctx.fns[name]; if (ctx.stack.includes(name) || ctx.stack.length > 6) { re.lastIndex = end + 1; continue; }
+          const bs = {}, bl = {}; const pos = args.filter(x => !x.name);
+          f.params.forEach((p, i) => { const arg = args.find(x => x.name === p.n) || pos[i - 0 === i ? pos.indexOf(pos[i]) : 0]; const a = args.find(x => x.name === p.n) || (i < pos.length && !/->/.test(p.t) ? pos[i] : null); if (!a) return; if (a.v.trim()[0] === '{') bl[p.n] = lam(a.v); else { const v = VD.kt.lit(a.v, bindStr()); if (v != null) bs[p.n] = v; } });
+          if (trailing) { const lp = [...f.params].reverse().find(p => /->/.test(p.t)) || { n: 'content' }; bl[lp.n] = trailing; }
+          ctx.stack.push(name); ctx.bindStr.push(bs); ctx.bindLam.push(bl);
+          const body = scan(f.body, depth + 1);
+          ctx.stack.pop(); ctx.bindStr.pop(); ctx.bindLam.pop();
+          out.push(...body); re.lastIndex = end + 1; continue;
+        }
+        if (KT_PASS.includes(name)) {
+          const kids = [];
+          const cArg = args.find(x => x.name === 'content'); if (cArg) { const l = lam(cArg.v); if (l) kids.push(...scan(l, depth + 1)); else { const id = cArg.v.trim(); if (ctx.bindLam.length && ctx.bindLam[ctx.bindLam.length - 1][id] != null) { const saved = ctx.bindLam; ctx.bindLam = ctx.bindLam.slice(0, -1); kids.push(...scan(saved[saved.length - 1][id], depth + 1)); ctx.bindLam = saved; } } }
+          if (trailing) kids.push(...scan(trailing, depth + 1));
+          if (name === 'Dialog') { re.lastIndex = end + 1; continue; }
+          out.push(...kids); re.lastIndex = end + 1; continue;
+        }
+        const nd = build(name, args, trailing, argsTxt);
+        if (nd) out.push(nd); re.lastIndex = end + 1; continue;
+      }
+      // unknown call: keep scanning inside it (if / items / remember / let ...)
+    }
+    return out;
+  }
+
+  const kids = scan(block);
+  return kids;
+};
+
+/* collect colour vals and route names for a whole project */
+VD.kt.projectInfo = function (srcs) {
+  const colors = {}, routeNames = {}; let m;
+  for (const t of srcs) {
+    const rc = /\bval\s+(\w+)\s*=\s*Color\(\s*0x([0-9a-fA-F]{6,8})\s*\)/g; while ((m = rc.exec(t))) colors[m[1]] = '#' + m[2].slice(-6);
+    const ro = /\b(?:data\s+)?object\s+(\w+)\s*(?::\s*\w+\(\s*(?:route\s*=\s*)?"([^"]+)"|\{\s*(?:const\s+)?val\s+route\s*=\s*"([^"]+)")/g; while ((m = ro.exec(t))) routeNames[m[1]] = m[2] || m[3];
+    const rv = /\bconst\s+val\s+(\w+)\s*=\s*"([^"]+)"/g; while ((m = rv.exec(t))) routeNames[m[1]] = m[2];
+    const rs = /\bobject\s+(\w+)\s*\{[^}]*?\bval\s+(\w+)\s*=\s*"([^"]+)"/g; while ((m = rs.exec(t))) routeNames[m[2]] = routeNames[m[2]] || m[3];
+  }
+  let primary = null, primaryDark = null;
+  for (const t of srcs) {
+    let mm = t.match(/lightColorScheme\(([\s\S]*?)\)/); if (mm) { const p = mm[1].match(/\bprimary\s*=\s*([\w.()0xA-Fa-f]+)/); if (p) primary = VD.kt.color(p[1], colors); }
+    mm = t.match(/darkColorScheme\(([\s\S]*?)\)/); if (mm) { const p = mm[1].match(/\bprimary\s*=\s*([\w.()0xA-Fa-f]+)/); if (p) primaryDark = VD.kt.color(p[1], colors); }
+  }
+  return { colors, routeNames, primary, primaryDark };
+};
+
+VD.kt.pretty = s => s.split(/[\/{}?]/)[0].replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, c => c.toUpperCase()).trim() || s;
+
+/* ---------- Classic Views built in code (LinearLayout(this), tv(...), sw(...), item(...)) ---------- */
+/* Reads an Activity that has no XML layout: finds the `when (screen) { "x" -> xScreen() }` dispatcher, classifies the
+   helper functions by what they create (Switch, SeekBar, TextView + click...), and turns every screen function into a view tree. */
+VD.kt.views = function (t, all, opts) {
+  opts = opts || {};
+  const fns = {}, sig = {};
+  { const re = /\bfun\s+(?:<[^>]*>\s*)?(\w+)\s*\(/g; let m;
+    while ((m = re.exec(t))) {
+      const po = m.index + m[0].length - 1, pc = VD.kt.close(t, po); if (pc < 0) continue;
+      const after = /^\s*(?::\s*([\w.<>?]+))?\s*(\{|=)/.exec(t.slice(pc + 1, pc + 80));
+      sig[m[1]] = { ret: (after && after[1]) || '', ps: VD.kt.args(t.slice(po + 1, pc)).map(p => { const q = p.v.match(/^(\w+)\s*:\s*([^=]+?)\s*(?:=[\s\S]*)?$/); return q ? { name: q[1], type: q[2].trim() } : { name: p.v, type: '' }; }) };
+      if (after && after[2] === '{') { const bo = pc + 1 + after[0].length - 1, bc = VD.kt.close(t, bo); if (bc > 0) fns[m[1]] = t.slice(bo, bc + 1); }
+    } }
+  const kind = {};
+  for (const n in fns) {
+    const { ret, ps } = sig[n] || { ret: '', ps: [] }, b = fns[n];
+    const strs = ps.filter(p => p.type === 'String').length, lam = ps.some(p => /->/.test(p.type));
+    const cont = ps[0] && /^(LinearLayout|ViewGroup|FrameLayout)$/.test(ps[0].type);
+    if (/\b(Switch|SwitchCompat|MaterialSwitch|CheckBox)\(/.test(b) && strs) kind[n] = 'switch';
+    else if (/\b(SeekBar|Slider)\(/.test(b) && strs) kind[n] = 'slider';
+    else if (ret === 'TextView' && /\bTextView\(/.test(b) && ps[0] && ps[0].type === 'String' && ps.length >= 3) kind[n] = 'text';
+    else if (ret === 'TextView' && lam && strs) kind[n] = 'smallbtn';
+    else if (cont && lam && strs && /setOnClickListener/.test(b) && /\b(TextView|Button)\(/.test(b)) kind[n] = 'button';
+    else if (cont && strs && ps.some(p => /\(Int\)\s*->/.test(p.type))) kind[n] = 'color';
+    else if (cont && ps.some(p => /^List</.test(p.type))) kind[n] = 'chips';
+    else if (!cont && lam && strs >= 2 && /HORIZONTAL/.test(b) && /addView/.test(b)) kind[n] = 'item';
+    else if (!ps.length && ret === 'LinearLayout') kind[n] = 'card';
+  }
+  // dispatcher
+  let subj = null, routes = [], elseFn = null;
+  { const re = /\bwhen\s*\(\s*(\w+)\s*\)\s*\{/g; let m;
+    while ((m = re.exec(t))) {
+      const o = t.indexOf('{', m.index + m[0].length - 1), c = VD.kt.close(t, o); if (c < 0) continue;
+      const blk = t.slice(o + 1, c), rs = []; let e; const br = /"(\w+)"\s*->\s*(\w+)\s*\(\s*\)/g;
+      while ((e = br.exec(blk))) if (fns[e[2]]) rs.push({ route: e[1], fn: e[2] });
+      if (rs.length >= 2 && rs.length > routes.length) { subj = m[1]; routes = rs; const ee = blk.match(/\belse\s*->\s*(\w+)\s*\(\s*\)/); elseFn = ee && fns[ee[1]] ? ee[1] : null; }
+    } }
+  if (!subj || !Object.keys(kind).length) return null;
+  const sm = t.match(new RegExp('\\bvar\\s+' + subj + '\\s*(?::\\s*String)?\\s*=\\s*"(\\w+)"'));
+  const start = sm ? sm[1] : 'home';
+  if (!routes.some(r => r.route === start) && elseFn) routes.unshift({ route: start, fn: elseFn });
+  if (!routes.some(r => r.route === start)) return null;
+  // navigation function: fun go(s: String) { ... screen = s ... }
+  let nav = null;
+  for (const n in fns) { const p = (sig[n] || { ps: [] }).ps; if (p.length === 1 && p[0].type === 'String' && new RegExp('\\b' + subj + '\\s*=\\s*' + p[0].name + '\\b').test(fns[n])) { nav = n; break; } }
+  const titles = {};
+  { const rs = new Set(routes.map(r => r.route)), re = /\bwhen\s*\(\s*\w+\s*\)\s*\{/g; let m, best = 0;
+    while ((m = re.exec(t))) {
+      const o = t.indexOf('{', m.index + m[0].length - 1), c = VD.kt.close(t, o); if (c < 0) continue;
+      const blk = t.slice(o + 1, c), cur = {}; let n = 0, e; const br = /"(\w+)"\s*->\s*"([^"\n]+)"/g;
+      while ((e = br.exec(blk))) if (rs.has(e[1])) { cur[e[1]] = e[2]; n++; }
+      if (n > best) { best = n; Object.keys(titles).forEach(k => delete titles[k]); Object.assign(titles, cur); }
+    } }
+  // colors: Th(bg, key, text, accent) of the dark app theme
+  const C = { bg: '#101418', key: '#1A2026', text: '#E8EDF0', accent: '#4FD1C5' };
+  { const m = (all || t).match(/\b\w*DARK\w*\s*=\s*Th\(\s*0x(?:FF)?([0-9a-fA-F]{6})[^,]*,\s*0x(?:FF)?([0-9a-fA-F]{6})[^,]*,\s*0x(?:FF)?([0-9a-fA-F]{6})[^,]*,\s*0x(?:FF)?([0-9a-fA-F]{6})/);
+    if (m) { C.bg = '#' + m[1]; C.key = '#' + m[2]; C.text = '#' + m[3]; C.accent = '#' + m[4]; } }
+  const mix = (a, b, k) => { const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); const x = p(a), y = p(b); return '#' + x.map((v, i) => Math.round(v * (1 - k) + y[i] * k).toString(16).padStart(2, '0')).join(''); };
+  C.dim = mix(C.text, C.bg, 0.45);
+  const colorOf = e => /accent/.test(e) ? C.accent : /dim\(\)|blend/.test(e) ? C.dim : /\bth\.bg\b|\bbg\b/.test(e) ? C.bg : C.text;
+  const str = (e, d) => { let v = VD.kt.lit(e || ''); if (v == null) { const m = String(e || '').match(/"((?:[^"\\]|\\.)*)"/); if (m) v = VD.kt.lit('"' + m[1] + '"'); } return v == null ? (d == null ? String(e || '').trim() : d) : v; };
+  const num = (e, d) => { const m = String(e || '').match(/-?\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : d; };
+  let uid = 0;
+  const TV = (text, sp, color, bold, extra) => ({ tag: 'TextView', a: Object.assign({ text, textSize: sp + 'sp', textColor: color, layout_width: 'wrap_content', layout_height: 'wrap_content' }, bold ? { textStyle: 'bold' } : {}, extra || {}), kids: [] });
+  const LL = (o, kids, extra) => ({ tag: 'LinearLayout', a: Object.assign({ orientation: o, layout_width: 'match_parent', layout_height: 'wrap_content' }, extra || {}), kids });
+  const targetOf = lam => { if (!lam) return null; const m = nav && lam.match(new RegExp('\\b' + nav + '\\(\\s*"(\\w+)"\\s*\\)')); return m ? m[1] : null; };
+
+  const buildScreen = fn => {
+    const body = fns[fn], root = [], conts = {}, tvars = {}, clicks = {}, ev = [];
+    const argAt = (a, i, nm) => { const p = a.find(x => x.name === nm); return p ? p.v : (a[i] ? a[i].v : ''); };
+    const re = /(?<![\w.])(\w+)\s*\(/g; let m;
+    while ((m = re.exec(body))) {
+      const k = kind[m[1]]; if (!k || /\bfun\s+$/.test(body.slice(0, m.index))) continue;
+      const o = m.index + m[0].length - 1, c = VD.kt.close(body, o); if (c < 0) continue;
+      const args = VD.kt.args(body.slice(o + 1, c)); let lam = null;
+      const lm = /^\s*\{/.exec(body.slice(c + 1, c + 40));
+      if (lm) { const lo = c + 1 + lm[0].length - 1, lc = VD.kt.close(body, lo); if (lc > 0) lam = body.slice(lo, lc + 1); }
+      if (!lam) { const li = args.find(a => /^\{/.test(a.v)); if (li) lam = li.v; }
+      const asg = (body.slice(Math.max(0, m.index - 40), m.index).match(/(?:val|var)\s+(\w+)\s*=\s*$/) || [])[1] || null;
+      // inside X.addView( ... ) ?
+      let into = null; const ar = /(\w+)\.addView\(/g; let q;
+      while ((q = ar.exec(body)) && q.index < m.index) { const cc = VD.kt.close(body, q.index + q[0].length - 1); if (cc > m.index) into = q[1]; }
+      ev.push({ i: m.index, k, args, lam, asg, into, name: m[1] });
+    }
+    const av = /(\w+)\.addView\(\s*(?:top\(\s*)?(\w+)\s*[,)]/g;
+    while ((m = av.exec(body))) ev.push({ i: m.index, k: 'addvar', into: m[1], v: m[2] });
+    ev.sort((a, b) => a.i - b.i);
+    const add = (into, node) => { (into && conts[into] ? conts[into].kids : root).push(node); };
+    for (const e of ev) {
+      const a = e.args || []; let id;
+      switch (e.k) {
+        case 'card': if (e.asg) { const n = LL('vertical', [], { background: C.key, padding: '16dp', layout_marginTop: '12dp' }); root.push(n); conts[e.asg] = n; } break;
+        case 'text': { const n = TV(str(argAt(a, 0, 'text')), num(argAt(a, 1, 'sp'), 14), colorOf(argAt(a, 2, 'color')), /true/.test(argAt(a, 3, 'bold'))); if (e.asg) tvars[e.asg] = n; else if (e.into) add(e.into, n); break; }
+        case 'addvar': if (tvars[e.v]) { add(e.into, tvars[e.v]); delete tvars[e.v]; } break;
+        case 'switch': add(e.args[0] && e.args[0].v, { tag: 'Switch', a: { text: str(argAt(a, 1, 'title')), textSize: '14sp', textColor: C.text, checked: /true/.test(argAt(a, 3, 'def')) ? 'true' : 'false', layout_width: 'match_parent', layout_height: 'wrap_content', layout_marginTop: '10dp' }, kids: [] }); break;
+        case 'slider': { const title = str(argAt(a, 1, 'title')), mn = num(argAt(a, 3, 'min'), 0), mx = num(argAt(a, 4, 'max'), 100), df = num(argAt(a, 5, 'def'), mn), un = str(argAt(a, 6, 'unit'), '');
+          const c0 = e.args[0] && e.args[0].v;
+          add(c0, TV(title + ': ' + df + un, 14, C.text, false, { layout_marginTop: '12dp' }));
+          add(c0, { tag: 'SeekBar', a: { max: String(mx - mn), progress: String(df - mn), layout_width: 'match_parent', layout_height: 'wrap_content' }, kids: [] }); break; }
+        case 'button': case 'smallbtn': {
+          const filled = !/false/.test(argAt(a, 2, 'filled')) || e.k === 'smallbtn', text = str(argAt(a, e.k === 'button' ? 1 : 0, 'text'));
+          id = 'v' + (++uid); const tg = targetOf(e.lam); if (tg) clicks[id] = tg;
+          add(e.k === 'button' ? (e.args[0] && e.args[0].v) : e.into, { tag: 'Button', a: { id, text, textSize: '14sp', layout_width: 'match_parent', layout_height: 'wrap_content', layout_marginTop: '8dp', style: filled ? '' : 'outlined' }, kids: [] }); break; }
+        case 'item': { id = 'v' + (++uid); const tg = targetOf(e.lam); if (tg) clicks[id] = tg;
+          const title = str(argAt(a, 1, 'title')), sub = str(argAt(a, 2, 'sub'), '');
+          root.push(LL('horizontal', [
+            { tag: 'ImageView', a: { layout_width: '24dp', layout_height: '24dp', layout_marginEnd: '16dp' }, kids: [] },
+            LL('vertical', [TV(title, 16, C.text, false)].concat(sub ? [TV(sub, 12, C.dim, false)] : []), { layout_width: '0dp', layout_weight: '1' })
+          ], { id, padding: '14dp', gravity: 'center_vertical', clickable: 'true' })); break; }
+        case 'color': add(e.args[0] && e.args[0].v, LL('horizontal', ['#F44336', '#FF9800', '#FFEB3B', '#4CAF50', '#2196F3', '#9C27B0'].map(c => ({ tag: 'View', a: { layout_width: '30dp', layout_height: '30dp', layout_marginEnd: '8dp', background: c }, kids: [] })), { layout_marginTop: '8dp' })); break;
+        case 'chips': add(e.args[0] && e.args[0].v, { tag: 'ChipGroup', a: { layout_width: 'match_parent', layout_height: 'wrap_content', layout_marginTop: '8dp' }, kids: [1, 2, 3, 4].map(n => ({ tag: 'Chip', a: { text: '•' }, kids: [] })) }); break;
+      }
+    }
+    return { kids: root, clicks };
+  };
+  const screens = routes.map(r => {
+    const s = buildScreen(r.fn), title = r.route === start ? '' : (titles[r.route] || VD.kt.pretty(r.route));
+    const bid = 'v_back';
+    const header = r.route === start
+      ? LL('horizontal', [TV(opts.label || '', 24, C.text, true)], { padding: '16dp', layout_marginTop: '24dp', gravity: 'center_vertical' })
+      : LL('horizontal', [{ tag: 'TextView', a: { id: bid, text: '‹', textSize: '28sp', textColor: C.accent, layout_width: 'wrap_content', layout_height: 'wrap_content', layout_marginEnd: '14dp' }, kids: [] }, TV(title, 20, C.text, true)], { padding: '16dp', layout_marginTop: '24dp', gravity: 'center_vertical' });
+    if (r.route !== start) s.clicks[bid] = '__back';
+    return { route: r.route, title, header, kids: s.kids, clicks: s.clicks };
+  });
+  return { start, screens, colors: C };
+};
+
 /* ===== ViewDex UI ===== */
 const $ = (s, r = document) => r.querySelector(s);
 const h = (tag, props = {}, ...kids) => {
@@ -592,7 +1159,7 @@ const T = {
     back: 'رجوع', home: 'الرئيسية', app_info: 'تفاصيل التطبيق', perms: 'الصلاحيات', colors: 'الألوان', notes: 'ملاحظات التحليل',
     f_name: 'الاسم', f_pkg: 'الحزمة', f_ver: 'الإصدار', f_sdk: 'SDK', f_lang: 'اللغة', f_ui: 'الواجهة', f_files: 'الملفات', f_main: 'الشاشة الرئيسية', ui_xml: 'XML Views', ui_compose: 'Compose (تقريبي)', ui_unknown: 'غير معروف',
     no_perms: 'مفيش صلاحيات معلنة.', no_proj: 'ارفع مشروعاً لعرض التفاصيل.', no_notes: 'مفيش ملاحظات.', home_of: 'الشاشة الرئيسية للتليفون', screens_empty: 'مفيش شاشات.',
-    launcher: 'تشغيل', opens: 'يفتح', approx_compose: 'Compose: عرض تقريبي من أسماء الشاشات فقط',
+    launcher: 'تشغيل', opens: 'يفتح', approx_compose: 'Compose: قراءة تقريبية من كود Kotlin، والكود نفسه مش بيتشغّل',
     snack_nonav: 'زر بدون انتقال في الكود (معاينة فقط)', snack_click: 'onClick', loading: 'بقرا الملفات...', loaded: 'اتحمل المشروع', detected: 'الشاشة', using: 'مستخدم', mobile_dev: 'جهاز محمول', desktop_dev: 'كمبيوتر: مقاس تليفون افتراضي',
     e_notzip: 'الملف ده مش ZIP صالح.', e_nomanifest: 'مفيش AndroidManifest.xml. ارفع المشروع المصدري (فولدر app أو المشروع كله).', e_apk: 'ده APK. المعاينة حالياً بتشتغل على ZIP المشروع المصدري بس.', e_badmanifest: 'ملف AndroidManifest.xml فيه خطأ في الصياغة.', e_generic: 'حصل خطأ أثناء القراءة.',
     w_nolayout: 'مفيش layout للشاشة', w_unsup: 'Views غير مدعومة (اتعرضت كمربع منقّط)', w_apk_next: 'APK: مرحلة لاحقة', w_approx: 'العرض تقريبي من ملفات المشروع ومش تشغيل للكود.',
@@ -602,7 +1169,7 @@ const T = {
     back: 'Back', home: 'Home', app_info: 'App details', perms: 'Permissions', colors: 'Colors', notes: 'Parse notes',
     f_name: 'Name', f_pkg: 'Package', f_ver: 'Version', f_sdk: 'SDK', f_lang: 'Language', f_ui: 'UI', f_files: 'Files', f_main: 'Launcher screen', ui_xml: 'XML Views', ui_compose: 'Compose (approximate)', ui_unknown: 'Unknown',
     no_perms: 'No permissions declared.', no_proj: 'Load a project to see details.', no_notes: 'No notes.', home_of: 'Phone home screen', screens_empty: 'No screens.',
-    launcher: 'launcher', opens: 'opens', approx_compose: 'Compose: approximate, drawn from screen names only',
+    launcher: 'launcher', opens: 'opens', approx_compose: 'Compose: approximate preview read from Kotlin source; code is not run',
     snack_nonav: 'Button has no navigation in code (preview only)', snack_click: 'onClick', loading: 'Reading files...', loaded: 'Project loaded', detected: 'Screen', using: 'using', mobile_dev: 'mobile device', desktop_dev: 'desktop: default phone size',
     e_notzip: 'This is not a valid ZIP file.', e_nomanifest: 'No AndroidManifest.xml found. Upload the source project (the app folder or the whole project).', e_apk: 'This is an APK. Preview currently works on the source project ZIP only.', e_badmanifest: 'AndroidManifest.xml is not well-formed XML.', e_generic: 'Something went wrong while reading.',
     w_nolayout: 'No layout found for screen', w_unsup: 'Unsupported views (drawn as dashed boxes)', w_apk_next: 'APK: later phase', w_approx: 'Approximation from project files, not running code.',
@@ -790,7 +1357,8 @@ function goHome() { S.view = 'home'; S.stack = []; S.snack = null; renderScreen(
 function goBack() { if (S.view === 'home') return; if (S.stack.length > 1) { S.stack.pop(); S.navAnim = false; renderScreen(); renderScreens(); } else goHome(); }
 function onAppClick(act, id, a) {
   const target = act.clicks && act.clicks[id];
-  if (target) { S.stack.push(target); S.navAnim = true; renderScreen(); renderScreens(); return; }
+  if (target === '__back') { goBack(); return; }
+  if (target && S.proj.activities.some(x => x.short === target)) { S.stack.push(target); S.navAnim = true; renderScreen(); renderScreens(); return; }
   showSnack(a.onClick ? t('snack_click') + ' → ' + a.onClick + '()' : t('snack_nonav'));
 }
 let snackTimer; function showSnack(msg) { S.snack = msg; const old = $('.snack'); if (old) old.remove(); const el = h('div', { class: 'snack', role: 'status' }, msg); $('#screen').append(el); clearTimeout(snackTimer); snackTimer = setTimeout(() => { el.remove(); S.snack = null; }, 2600); }
@@ -844,10 +1412,11 @@ function renderAppWin() {
     root.append(h('div', { style: 'padding:16px;display:flex;flex-direction:column;gap:12px' }, h('div', { class: 'sk', style: 'width:50%;height:22px' }), h('div', { class: 'sk', style: 'width:90%' }), h('div', { class: 'sk', style: 'width:75%' }), h('div', { class: 'sk', style: 'width:100%;height:120px;border-radius:12px' }), h('div', { class: 'sk', style: 'width:60%' }), h('div', { class: 'sk', style: 'width:85%' })));
     body.append(h('div', { class: 'approx' }, p.compose ? t('approx_compose') : t('w_nolayout') + ': ' + act.short));
   }
-  body.append(root, ctx.overlay);
+  body.append(root, ...ctx.overlay);
   const isRoot = S.stack.length === 1;
   const bar = ctx.hasBar ? null : h('div', { class: 'abar' }, isRoot ? null : h('button', { type: 'button', class: 'back', 'aria-label': t('back'), onclick: goBack }, svg('M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z')), h('div', { class: 't' }, act.label));
-  win.append(bar, body);
+  if (bar) win.append(bar);
+  win.append(body);
   S.lastUnsupported = ctx.unsupported;
   return win;
 }
